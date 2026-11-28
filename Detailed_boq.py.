@@ -1,0 +1,438 @@
+import csv
+import html
+import io
+from datetime import date
+
+import pandas as pd
+import streamlit as st
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import (
+    SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
+)
+
+APP_NAME = "CIVILAI NEPAL"
+
+DEFAULT_BOQ_ITEMS = [
+    {"Description": "Site clearance", "Unit": "m2", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Earthwork excavation", "Unit": "m3", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "PCC work", "Unit": "m3", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "RCC work", "Unit": "m3", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Reinforcement steel", "Unit": "kg", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Brick masonry", "Unit": "m3", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Internal plaster", "Unit": "m2", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Flooring", "Unit": "m2", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Painting", "Unit": "m2", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Plumbing and sanitation", "Unit": "item", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Electrical installation", "Unit": "item", "Quantity": 0.0, "Rate (NPR)": 0.0},
+]
+
+def npr(value):
+    return f"NPR {float(value):,.2f}"
+
+def _safe(value):
+    return html.escape(str(value or ""))
+
+def _boq_calculate(items):
+    data = items.copy()
+    for col in ["Quantity", "Rate (NPR)"]:
+        data[col] = pd.to_numeric(data[col], errors="coerce").fillna(0.0)
+    data["Amount (NPR)"] = data["Quantity"] * data["Rate (NPR)"]
+    return data
+
+def _pdf_report(project, boq, material_rows, subtotal, contingency, overhead, vat, total):
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=landscape(A4),
+        leftMargin=12*mm, rightMargin=12*mm,
+        topMargin=12*mm, bottomMargin=15*mm,
+        title="CivilAI Nepal Detailed BOQ",
+        author=APP_NAME
+    )
+    styles = getSampleStyleSheet()
+    title = ParagraphStyle(
+        "TitleX", parent=styles["Title"], fontSize=18, leading=22,
+        alignment=TA_CENTER, textColor=colors.HexColor("#17365D")
+    )
+    section = ParagraphStyle(
+        "SectionX", parent=styles["Heading2"], fontSize=10,
+        textColor=colors.HexColor("#17365D"), spaceBefore=8, spaceAfter=5
+    )
+    small = ParagraphStyle("SmallX", parent=styles["Normal"], fontSize=7, leading=9)
+    story = [
+        Paragraph(APP_NAME, title),
+        Paragraph("DETAILED BILL OF QUANTITIES & MATERIAL SUMMARY", ParagraphStyle(
+            "SubX", parent=styles["Normal"], alignment=TA_CENTER, fontSize=9
+        )),
+        Spacer(1, 8),
+        Paragraph("1. PROJECT DETAILS", section)
+    ]
+    details = [
+        ["Project", _safe(project["name"]), "Client", _safe(project["client"])],
+        ["Location", _safe(project["location"]), "Prepared by", _safe(project["prepared_by"])],
+        ["Project type", _safe(project["type"]), "Date", date.today().strftime("%d %B %Y")],
+    ]
+    dt = Table(details, colWidths=[25*mm, 95*mm, 25*mm, 95*mm])
+    dt.setStyle(TableStyle([
+        ("BACKGROUND", (0,0), (0,-1), colors.HexColor("#EAF0F6")),
+        ("BACKGROUND", (2,0), (2,-1), colors.HexColor("#EAF0F6")),
+        ("FONTNAME", (0,0), (0,-1), "Helvetica-Bold"),
+        ("FONTNAME", (2,0), (2,-1), "Helvetica-Bold"),
+        ("GRID", (0,0), (-1,-1), .4, colors.grey),
+        ("FONTSIZE", (0,0), (-1,-1), 8),
+        ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+        ("TOPPADDING", (0,0), (-1,-1), 5),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 5),
+    ]))
+    story += [dt, Paragraph("2. BILL OF QUANTITIES", section)]
+    rows = [["S.N.", "Description", "Unit", "Quantity", "Rate (NPR)", "Amount (NPR)"]]
+    for i, r in boq.reset_index(drop=True).iterrows():
+        rows.append([
+            str(i+1), Paragraph(_safe(r["Description"]), small),
+            str(r["Unit"]), f'{r["Quantity"]:,.3f}',
+            f'{r["Rate (NPR)"]:,.2f}', f'{r["Amount (NPR)"]:,.2f}'
+        ])
+    bt = Table(rows, colWidths=[12*mm, 105*mm, 20*mm, 28*mm, 35*mm, 38*mm], repeatRows=1)
+    bt.setStyle(TableStyle([
+        ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#17365D")),
+        ("TEXTCOLOR", (0,0), (-1,0), colors.white),
+        ("FONTNAME", (0,0), (-1,0), "Helvetica-Bold"),
+        ("GRID", (0,0), (-1,-1), .35, colors.grey),
+        ("FONTSIZE", (0,0), (-1,-1), 7.5),
+        ("ALIGN", (0,0), (0,-1), "CENTER"),
+        ("ALIGN", (2,1), (-1,-1), "RIGHT"),
+        ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+        ("ROWBACKGROUNDS", (0,1), (-1,-1), [colors.white, colors.HexColor("#F3F6FA")]),
+        ("TOPPADDING", (0,0), (-1,-1), 5),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 5),
+    ]))
+    story += [bt, Paragraph("3. COST SUMMARY", section)]
+    summary = [
+        ["Description", "Amount (NPR)"],
+        ["BOQ Subtotal", npr(subtotal)],
+        ["Contingency", npr(contingency)],
+        ["Overhead", npr(overhead)],
+        ["Taxable Amount", npr(subtotal + contingency + overhead)],
+        ["VAT", npr(vat)],
+        ["ESTIMATED TOTAL", npr(total)],
+    ]
+    st = Table(summary, colWidths=[100*mm, 55*mm])
+    st.setStyle(TableStyle([
+        ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#17365D")),
+        ("TEXTCOLOR", (0,0), (-1,0), colors.white),
+        ("FONTNAME", (0,0), (-1,0), "Helvetica-Bold"),
+        ("GRID", (0,0), (-1,-1), .4, colors.grey),
+        ("ALIGN", (1,1), (1,-1), "RIGHT"),
+        ("BACKGROUND", (0,-1), (-1,-1), colors.HexColor("#DCE8F5")),
+        ("FONTNAME", (0,-1), (-1,-1), "Helvetica-Bold"),
+        ("FONTSIZE", (0,0), (-1,-1), 8),
+        ("TOPPADDING", (0,0), (-1,-1), 6),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 6),
+    ]))
+    story += [st]
+    if material_rows:
+        story += [Paragraph("4. MATERIAL QUANTITY SUMMARY", section)]
+        mr = [["Material", "Calculated quantity", "Basis / note"]]
+        for m in material_rows:
+            mr.append([_safe(m["Material"]), _safe(m["Quantity"]), _safe(m["Note"])])
+        mt = Table(mr, colWidths=[55*mm, 55*mm, 125*mm], repeatRows=1)
+        mt.setStyle(TableStyle([
+            ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#17365D")),
+            ("TEXTCOLOR", (0,0), (-1,0), colors.white),
+            ("FONTNAME", (0,0), (-1,0), "Helvetica-Bold"),
+            ("GRID", (0,0), (-1,-1), .35, colors.grey),
+            ("FONTSIZE", (0,0), (-1,-1), 7.5),
+            ("VALIGN", (0,0), (-1,-1), "TOP"),
+            ("TOPPADDING", (0,0), (-1,-1), 5),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 5),
+        ]))
+        story.append(mt)
+    story += [
+        Spacer(1, 10),
+        Paragraph(
+            "Important: Quantities and material outputs are preliminary estimates based on user-entered dimensions, mix assumptions and rates. "
+            "They do not replace approved drawings, specifications, mix designs, measurement rules or professional quantity surveying. "
+            "Confirm applicable VAT, contingency, overhead and project-specific rules before tender or contract use.",
+            small
+        ),
+        Spacer(1, 18),
+        Paragraph("Prepared by: ____________________________        Checked by: ____________________________        Approved by: ____________________________", small)
+    ]
+    def footer(canvas, document):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(colors.grey)
+        canvas.drawString(12*mm, 8*mm, "CivilAI Nepal | Detailed BOQ")
+        canvas.drawRightString(285*mm, 8*mm, f"Page {document.page}")
+        canvas.restoreState()
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    return buffer.getvalue()
+
+def _csv_report(project, boq, material_rows, subtotal, contingency, overhead, vat, total):
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([APP_NAME, "DETAILED BOQ"])
+    writer.writerow(["Project", project["name"]])
+    writer.writerow(["Client", project["client"]])
+    writer.writerow(["Location", project["location"]])
+    writer.writerow(["Project type", project["type"]])
+    writer.writerow(["Prepared by", project["prepared_by"]])
+    writer.writerow(["Date", date.today().isoformat()])
+    writer.writerow([])
+    writer.writerow(["S.N.", "Description", "Unit", "Quantity", "Rate (NPR)", "Amount (NPR)"])
+    for i, r in boq.reset_index(drop=True).iterrows():
+        writer.writerow([i+1, r["Description"], r["Unit"], r["Quantity"], r["Rate (NPR)"], r["Amount (NPR)"]])
+    writer.writerow([])
+    writer.writerow(["Cost summary", "Amount (NPR)"])
+    writer.writerow(["BOQ Subtotal", subtotal])
+    writer.writerow(["Contingency", contingency])
+    writer.writerow(["Overhead", overhead])
+    writer.writerow(["Taxable Amount", subtotal + contingency + overhead])
+    writer.writerow(["VAT", vat])
+    writer.writerow(["Estimated Total", total])
+    if material_rows:
+        writer.writerow([])
+        writer.writerow(["Material", "Calculated quantity", "Basis / note"])
+        for m in material_rows:
+            writer.writerow([m["Material"], m["Quantity"], m["Note"]])
+    return output.getvalue().encode("utf-8-sig")
+
+def _material_calculator():
+    st.subheader("Material Quantity Calculators")
+    st.caption("These are indicative quantity tools. Use project drawings, approved specifications and mix designs for final quantities.")
+    tool = st.selectbox(
+        "Choose a quantity calculator",
+        ["Concrete materials", "Brick masonry materials", "Plaster mortar materials", "Floor tile quantity", "Paint quantity", "Reinforcement bar weight"],
+        key="dboq_material_tool"
+    )
+    results = []
+
+    if tool == "Concrete materials":
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            vol = st.number_input("Concrete wet volume (m³)", min_value=0.0, value=1.0, key="mc_concrete_vol")
+            dry_factor = st.number_input("Dry volume factor", min_value=1.0, max_value=2.0, value=1.54, step=0.01, key="mc_dry_factor")
+        with c2:
+            cr = st.number_input("Cement ratio", min_value=1.0, value=1.0, key="mc_cement_ratio")
+            sr = st.number_input("Sand ratio", min_value=0.0, value=1.5, key="mc_sand_ratio")
+        with c3:
+            ar = st.number_input("Coarse aggregate ratio", min_value=0.0, value=3.0, key="mc_agg_ratio")
+            bag_kg = st.number_input("Cement bag size (kg)", min_value=1.0, value=50.0, key="mc_bag_size")
+        ratio_sum = cr + sr + ar
+        if vol > 0 and ratio_sum > 0:
+            dry = vol * dry_factor
+            cement_vol = dry * cr / ratio_sum
+            cement_kg = cement_vol * 1440.0
+            bags = cement_kg / bag_kg
+            sand_vol = dry * sr / ratio_sum
+            agg_vol = dry * ar / ratio_sum
+            results = [
+                {"Material": "Cement", "Quantity": f"{cement_kg:,.1f} kg ({bags:,.2f} bags)", "Note": "Assumes cement bulk density 1,440 kg/m³ and selected bag size."},
+                {"Material": "Sand", "Quantity": f"{sand_vol:,.3f} m³", "Note": "Based on entered nominal mix ratio and dry-volume factor."},
+                {"Material": "Coarse aggregate", "Quantity": f"{agg_vol:,.3f} m³", "Note": "Based on entered nominal mix ratio and dry-volume factor."},
+            ]
+            st.write("**Calculated material quantities**")
+            st.dataframe(pd.DataFrame(results), hide_index=True, use_container_width=True)
+        else:
+            st.warning("Enter a positive concrete volume and a valid mix ratio.")
+
+    elif tool == "Brick masonry materials":
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            wall_vol = st.number_input("Masonry wall volume (m³)", min_value=0.0, value=1.0, key="mc_wall_vol")
+            bl = st.number_input("Brick length (mm)", min_value=1, value=190, key="mc_brick_l")
+        with c2:
+            bw = st.number_input("Brick width (mm)", min_value=1, value=90, key="mc_brick_w")
+            bh = st.number_input("Brick height (mm)", min_value=1, value=90, key="mc_brick_h")
+        with c3:
+            joint = st.number_input("Mortar joint (mm)", min_value=0, value=10, key="mc_joint")
+            dry_factor = st.number_input("Mortar dry factor", min_value=1.0, max_value=2.0, value=1.33, step=0.01, key="mc_brick_dry")
+        c1, c2 = st.columns(2)
+        with c1:
+            cr = st.number_input("Mortar cement ratio", min_value=1.0, value=1.0, key="mc_mortar_c")
+        with c2:
+            sr = st.number_input("Mortar sand ratio", min_value=0.0, value=6.0, key="mc_mortar_s")
+        effective = ((bl+joint)/1000) * ((bw+joint)/1000) * ((bh+joint)/1000)
+        actual = (bl/1000) * (bw/1000) * (bh/1000)
+        ratio_sum = cr + sr
+        if wall_vol > 0 and effective > 0 and ratio_sum > 0:
+            bricks = wall_vol / effective
+            wet_mortar = max(0.0, wall_vol - bricks * actual)
+            dry_mortar = wet_mortar * dry_factor
+            cement_kg = (dry_mortar * cr / ratio_sum) * 1440.0
+            cement_bags = cement_kg / 50.0
+            sand = dry_mortar * sr / ratio_sum
+            results = [
+                {"Material": "Bricks", "Quantity": f"{bricks:,.0f} nos.", "Note": "Theoretical count using entered brick size and joint; add project-specific breakage allowance separately."},
+                {"Material": "Cement", "Quantity": f"{cement_kg:,.1f} kg ({cement_bags:,.2f} 50-kg bags)", "Note": "Indicative mortar estimate; actual joint filling and brick absorption vary."},
+                {"Material": "Sand", "Quantity": f"{sand:,.3f} m³", "Note": "Based on entered mortar mix and dry factor."},
+            ]
+            st.dataframe(pd.DataFrame(results), hide_index=True, use_container_width=True)
+        else:
+            st.warning("Enter valid wall volume, brick dimensions and mortar ratio.")
+
+    elif tool == "Plaster mortar materials":
+        c1, c2 = st.columns(2)
+        with c1:
+            area = st.number_input("Plaster area (m²)", min_value=0.0, value=10.0, key="mc_plaster_area")
+            thickness = st.number_input("Plaster thickness (mm)", min_value=1.0, value=12.0, key="mc_plaster_thick")
+        with c2:
+            cr = st.number_input("Cement ratio", min_value=1.0, value=1.0, key="mc_plaster_c")
+            sr = st.number_input("Sand ratio", min_value=0.0, value=4.0, key="mc_plaster_s")
+        dry_factor = st.number_input("Dry volume factor", min_value=1.0, max_value=2.0, value=1.33, step=0.01, key="mc_plaster_dry")
+        ratio_sum = cr + sr
+        if area > 0 and ratio_sum > 0:
+            wet = area * thickness / 1000.0
+            dry = wet * dry_factor
+            cement_kg = dry * cr / ratio_sum * 1440.0
+            sand = dry * sr / ratio_sum
+            results = [
+                {"Material": "Cement", "Quantity": f"{cement_kg:,.1f} kg ({cement_kg/50:,.2f} 50-kg bags)", "Note": "Uses assumed cement density 1,440 kg/m³."},
+                {"Material": "Sand", "Quantity": f"{sand:,.3f} m³", "Note": "Based on entered plaster thickness, area and mix ratio."},
+            ]
+            st.dataframe(pd.DataFrame(results), hide_index=True, use_container_width=True)
+
+    elif tool == "Floor tile quantity":
+        c1, c2 = st.columns(2)
+        with c1:
+            area = st.number_input("Floor area (m²)", min_value=0.0, value=20.0, key="mc_tile_area")
+            waste = st.number_input("Wastage allowance (%)", min_value=0.0, max_value=30.0, value=5.0, key="mc_tile_waste")
+        with c2:
+            tl = st.number_input("Tile length (mm)", min_value=1, value=600, key="mc_tile_l")
+            tw = st.number_input("Tile width (mm)", min_value=1, value=600, key="mc_tile_w")
+        tile_area = (tl/1000) * (tw/1000)
+        if area > 0 and tile_area > 0:
+            count = area * (1 + waste/100) / tile_area
+            results = [{"Material": "Floor tiles", "Quantity": f"{count:,.0f} nos.", "Note": f"Includes {waste:.1f}% user-selected wastage; excludes adhesive/grout."}]
+            st.dataframe(pd.DataFrame(results), hide_index=True, use_container_width=True)
+
+    elif tool == "Paint quantity":
+        c1, c2 = st.columns(2)
+        with c1:
+            area = st.number_input("Paintable area (m²)", min_value=0.0, value=50.0, key="mc_paint_area")
+            coats = st.number_input("Number of coats", min_value=1, max_value=10, value=2, key="mc_paint_coats")
+        with c2:
+            coverage = st.number_input("Product coverage (m²/litre/coat)", min_value=0.1, value=10.0, key="mc_paint_coverage")
+            waste = st.number_input("Wastage allowance (%)", min_value=0.0, max_value=30.0, value=5.0, key="mc_paint_waste")
+        if area > 0 and coverage > 0:
+            litres = area * coats / coverage * (1 + waste/100)
+            results = [{"Material": "Paint", "Quantity": f"{litres:,.2f} litres", "Note": "Use the actual manufacturer's coverage for the selected surface and product."}]
+            st.dataframe(pd.DataFrame(results), hide_index=True, use_container_width=True)
+
+    elif tool == "Reinforcement bar weight":
+        c1, c2 = st.columns(2)
+        with c1:
+            dia = st.number_input("Bar diameter (mm)", min_value=1.0, value=12.0, key="mc_steel_dia")
+            length = st.number_input("Total bar length (m)", min_value=0.0, value=100.0, key="mc_steel_len")
+        with c2:
+            waste = st.number_input("Wastage allowance (%)", min_value=0.0, max_value=30.0, value=3.0, key="mc_steel_waste")
+        if length > 0:
+            unit_weight = dia * dia / 162.0
+            weight = unit_weight * length * (1 + waste/100)
+            results = [{"Material": "Reinforcement steel", "Quantity": f"{weight:,.2f} kg", "Note": f"Approximate unit weight formula d²/162; verify bar schedule, bends, laps and wastage."}]
+            st.dataframe(pd.DataFrame(results), hide_index=True, use_container_width=True)
+
+    return results
+
+def render_detailed_boq():
+    st.header("Detailed BOQ & Material Estimator")
+    st.caption("Measured work items, editable rates, material quantity tools and downloadable reports.")
+    st.info("Enter measured quantities from project drawings or site measurements. This module does not generate quantities from structural drawings automatically.")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        project_name = st.text_input("Project name", key="dboq_project_name")
+        client = st.text_input("Client / owner", key="dboq_client")
+        project_type = st.selectbox("Project type", ["Residential", "Commercial", "Institutional", "Infrastructure", "Other"], key="dboq_project_type")
+    with c2:
+        location = st.text_input("Project location", key="dboq_location")
+        prepared_by = st.text_input("Prepared by", key="dboq_prepared_by")
+
+    st.subheader("1. Detailed Bill of Quantities")
+    st.write("Edit the descriptions, units, measured quantities and rates. Amounts are calculated automatically.")
+    if "dboq_items_data" not in st.session_state:
+        st.session_state["dboq_items_data"] = pd.DataFrame(DEFAULT_BOQ_ITEMS)
+    edited = st.data_editor(
+        st.session_state["dboq_items_data"],
+        num_rows="dynamic",
+        hide_index=True,
+        use_container_width=True,
+        key="dboq_items_editor",
+        column_config={
+            "Description": st.column_config.TextColumn("Work description", required=True),
+            "Unit": st.column_config.TextColumn("Unit", required=True),
+            "Quantity": st.column_config.NumberColumn("Measured quantity", min_value=0.0, format="%.3f"),
+            "Rate (NPR)": st.column_config.NumberColumn("Rate (NPR)", min_value=0.0, format="%.2f"),
+        }
+    )
+    st.session_state["dboq_items_data"] = edited
+
+    if edited.empty:
+        st.warning("Add at least one BOQ item.")
+        return
+    if edited["Description"].fillna("").astype(str).str.strip().eq("").any():
+        st.error("Every BOQ item must have a description.")
+        return
+    if edited["Unit"].fillna("").astype(str).str.strip().eq("").any():
+        st.error("Every BOQ item must have a unit.")
+        return
+
+    boq = _boq_calculate(edited)
+    subtotal = float(boq["Amount (NPR)"].sum())
+
+    st.subheader("2. Additional Estimate Settings")
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        contingency_pct = st.number_input("Contingency (%)", min_value=0.0, max_value=100.0, value=5.0, step=0.5, key="dboq_contingency")
+    with c2:
+        overhead_pct = st.number_input("Overhead (%)", min_value=0.0, max_value=100.0, value=5.0, step=0.5, key="dboq_overhead")
+    with c3:
+        vat_pct = st.number_input("VAT (%)", min_value=0.0, max_value=100.0, value=13.0, step=0.5, key="dboq_vat")
+
+    contingency = subtotal * contingency_pct / 100
+    overhead = subtotal * overhead_pct / 100
+    taxable = subtotal + contingency + overhead
+    vat = taxable * vat_pct / 100
+    total = taxable + vat
+
+    st.subheader("3. BOQ Results")
+    st.dataframe(boq, hide_index=True, use_container_width=True)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("BOQ Subtotal", npr(subtotal))
+    c2.metric("Taxable Amount", npr(taxable))
+    c3.metric("Estimated Total", npr(total))
+
+    st.subheader("4. Material Quantity Calculators")
+    material_rows = _material_calculator()
+
+    st.subheader("5. Download Reports")
+    project = {
+        "name": project_name,
+        "client": client,
+        "location": location,
+        "prepared_by": prepared_by,
+        "type": project_type,
+    }
+    pdf = _pdf_report(project, boq, material_rows, subtotal, contingency, overhead, vat, total)
+    csv_data = _csv_report(project, boq, material_rows, subtotal, contingency, overhead, vat, total)
+    c1, c2 = st.columns(2)
+    with c1:
+        st.download_button(
+            "Download Detailed BOQ PDF",
+            data=pdf,
+            file_name="CivilAI_Nepal_Detailed_BOQ.pdf",
+            mime="application/pdf",
+            use_container_width=True,
+        )
+    with c2:
+        st.download_button(
+            "Download Detailed BOQ CSV",
+            data=csv_data,
+            file_name="CivilAI_Nepal_Detailed_BOQ.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+    st.caption("Rates, tax treatment, contingency and overhead are editable estimate inputs. Verify project-specific measurement rules and applicable tax treatment before tender or contract use.")
