@@ -1,66 +1,498 @@
+import io
+import csv
+import math
+from datetime import date
+import pandas as pd
 import streamlit as st
+
+# Optional report generation dependency is listed in requirements.txt
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.units import mm
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+
+# ============================================================
+# CIVILAI NEPAL - ALL-IN-ONE STREAMLIT APPLICATION
+# All six modules are contained in this single app.py file.
+# ============================================================
 
 st.set_page_config(
     page_title="CivilAI Nepal",
     page_icon="🏗️",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+st.markdown(
+    """
+    <style>
+    .block-container {padding-top: 1.5rem; padding-bottom: 2rem;}
+    div[data-testid="stMetric"] {
+        background: rgba(100, 130, 170, 0.10);
+        border: 1px solid rgba(150, 170, 200, 0.25);
+        padding: 12px; border-radius: 10px;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 
 st.title("🏗️ CivilAI Nepal")
-st.subheader("Your AI Civil Engineering Assistant 🇳🇵")
+st.subheader("Your AI Civil Engineering Assistant NP")
+st.write("Smart engineering tools for engineers, contractors and students in Nepal.")
+st.caption("Engineering Technology for Nepal | CivilAI Nepal")
 
-st.write(
-    "A smart platform for civil engineers, "
-    "contractors and engineering students."
-)
+def money(value):
+    return f"NPR {float(value):,.2f}"
 
-st.success("Welcome to CivilAI Nepal!")
+def make_pdf(title, project_lines, table_rows, summary_rows=None, notes=None):
+    """Create a simple landscape A4 PDF in memory."""
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=landscape(A4),
+        rightMargin=14*mm, leftMargin=14*mm,
+        topMargin=14*mm, bottomMargin=15*mm,
+        title=title, author="CivilAI Nepal",
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "CivilTitle", parent=styles["Title"], alignment=TA_CENTER,
+        textColor=colors.HexColor("#17365D"), fontSize=18,
+    )
+    small = ParagraphStyle("CivilSmall", parent=styles["Normal"], fontSize=8, leading=10)
+    story = [Paragraph("CIVILAI NEPAL", title_style),
+             Paragraph(title, ParagraphStyle("SubTitle", parent=styles["Normal"], alignment=TA_CENTER)),
+             Spacer(1, 8)]
+    for line in project_lines:
+        story.append(Paragraph(str(line), small))
+    story.append(Spacer(1, 8))
+    if table_rows:
+        t = Table(table_rows, repeatRows=1)
+        t.setStyle(TableStyle([
+            ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#17365D")),
+            ("TEXTCOLOR", (0,0), (-1,0), colors.white),
+            ("FONTNAME", (0,0), (-1,0), "Helvetica-Bold"),
+            ("GRID", (0,0), (-1,-1), .4, colors.grey),
+            ("FONTSIZE", (0,0), (-1,-1), 7.5),
+            ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+            ("ROWBACKGROUNDS", (0,1), (-1,-1), [colors.white, colors.HexColor("#F2F5F9")]),
+            ("TOPPADDING", (0,0), (-1,-1), 5),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 5),
+        ]))
+        story.append(t)
+    if summary_rows:
+        story += [Spacer(1, 10), Paragraph("COST SUMMARY", styles["Heading2"])]
+        s = Table(summary_rows, colWidths=[100*mm, 55*mm])
+        s.setStyle(TableStyle([
+            ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#17365D")),
+            ("TEXTCOLOR", (0,0), (-1,0), colors.white),
+            ("FONTNAME", (0,0), (-1,0), "Helvetica-Bold"),
+            ("GRID", (0,0), (-1,-1), .4, colors.grey),
+            ("ALIGN", (1,1), (1,-1), "RIGHT"),
+            ("FONTSIZE", (0,0), (-1,-1), 8),
+            ("TOPPADDING", (0,0), (-1,-1), 5),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 5),
+        ]))
+        story.append(s)
+    if notes:
+        story += [Spacer(1, 12), Paragraph(notes, small)]
+    def footer(canvas, document):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(colors.grey)
+        canvas.drawString(14*mm, 8*mm, "CivilAI Nepal | Preliminary estimate")
+        canvas.drawRightString(283*mm, 8*mm, f"Page {document.page}")
+        canvas.restoreState()
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    return buffer.getvalue()
 
-tab1, tab2, tab3 = st.tabs([
+def percentage_summary(subtotal, contingency_pct, overhead_pct, vat_pct):
+    contingency = subtotal * contingency_pct / 100
+    overhead = subtotal * overhead_pct / 100
+    taxable = subtotal + contingency + overhead
+    vat = taxable * vat_pct / 100
+    return contingency, overhead, taxable, vat, taxable + vat
+
+# --------------------------- TAB 1 ---------------------------
+def concrete_calculator():
+    st.header("Concrete Volume Calculator")
+    c1, c2, c3 = st.columns(3)
+    length = c1.number_input("Length (m)", min_value=0.0, value=5.0, key="cc_l")
+    width = c2.number_input("Width (m)", min_value=0.0, value=4.0, key="cc_w")
+    depth = c3.number_input("Depth (m)", min_value=0.0, value=0.15, key="cc_d")
+    st.subheader("Nominal mix ratio")
+    c1, c2, c3 = st.columns(3)
+    cr = c1.number_input("Cement ratio", min_value=0.0, value=1.0, key="cc_cr")
+    sr = c2.number_input("Sand ratio", min_value=0.0, value=1.5, key="cc_sr")
+    ar = c3.number_input("Coarse aggregate ratio", min_value=0.0, value=3.0, key="cc_ar")
+    dry_factor = st.number_input("Dry volume factor", min_value=1.0, max_value=2.0, value=1.54, key="cc_df")
+    bag_size = st.number_input("Cement bag size (kg)", min_value=1.0, value=50.0, key="cc_bag")
+    if st.button("Calculate concrete", key="cc_calc"):
+        ratio = cr + sr + ar
+        if min(length, width, depth) <= 0 or ratio <= 0:
+            st.error("Enter positive dimensions and a valid mix ratio.")
+        else:
+            wet = length * width * depth
+            dry = wet * dry_factor
+            cement_kg = dry * cr / ratio * 1440
+            sand = dry * sr / ratio
+            aggregate = dry * ar / ratio
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Wet concrete", f"{wet:.3f} m³")
+            c2.metric("Cement", f"{cement_kg/bag_size:.2f} bags")
+            c3.metric("Sand", f"{sand:.3f} m³")
+            c4.metric("Aggregate", f"{aggregate:.3f} m³")
+            st.info("Indicative nominal-mix estimate only. Use an approved mix design and account for moisture, wastage and site conditions.")
+
+# --------------------------- TAB 2 ---------------------------
+def brickwork_calculator():
+    st.header("Brickwork Quantity Calculator")
+    c1, c2, c3 = st.columns(3)
+    length = c1.number_input("Wall length (m)", min_value=0.0, value=5.0, key="bw_l")
+    height = c2.number_input("Wall height (m)", min_value=0.0, value=3.0, key="bw_h")
+    thickness = c3.number_input("Wall thickness (m)", min_value=0.0, value=0.23, key="bw_t")
+    c1, c2, c3 = st.columns(3)
+    bl = c1.number_input("Brick length (mm)", min_value=1, value=190, key="bw_bl")
+    bw = c2.number_input("Brick width (mm)", min_value=1, value=90, key="bw_bw")
+    bh = c3.number_input("Brick height (mm)", min_value=1, value=90, key="bw_bh")
+    joint = st.number_input("Mortar joint (mm)", min_value=0, value=10, key="bw_joint")
+    c1, c2 = st.columns(2)
+    cr = c1.number_input("Mortar cement ratio", min_value=0.0, value=1.0, key="bw_cr")
+    sr = c2.number_input("Mortar sand ratio", min_value=0.0, value=6.0, key="bw_sr")
+    dry_factor = st.number_input("Mortar dry volume factor", min_value=1.0, max_value=2.0, value=1.33, key="bw_df")
+    if st.button("Calculate brickwork", key="bw_calc"):
+        ratio = cr + sr
+        wall_volume = length * height * thickness
+        effective = ((bl+joint)/1000) * ((bw+joint)/1000) * ((bh+joint)/1000)
+        actual = (bl/1000) * (bw/1000) * (bh/1000)
+        if wall_volume <= 0 or effective <= 0 or ratio <= 0:
+            st.error("Enter valid wall and brick dimensions and mortar ratio.")
+        else:
+            bricks = math.ceil(wall_volume / effective)
+            wet_mortar = max(0, wall_volume - bricks * actual)
+            dry_mortar = wet_mortar * dry_factor
+            cement_kg = dry_mortar * cr / ratio * 1440
+            sand = dry_mortar * sr / ratio
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Wall volume", f"{wall_volume:.3f} m³")
+            c2.metric("Bricks", f"{bricks:,}")
+            c3.metric("Cement", f"{cement_kg/50:.2f} bags")
+            c4.metric("Sand", f"{sand:.3f} m³")
+            st.warning("Approximate only. Openings, bond, breakage, actual joint filling and wastage are not included.")
+
+# --------------------------- TAB 3 ---------------------------
+def ai_assistant():
+    st.header("AI Engineering Assistant")
+    st.write("Ask about civil engineering, construction, estimation, materials and engineering concepts.")
+    if "civilai_history" not in st.session_state:
+        st.session_state.civilai_history = []
+    if st.button("Clear chat", key="ai_clear"):
+        st.session_state.civilai_history = []
+        st.rerun()
+    for message in st.session_state.civilai_history:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+    question = st.chat_input("Ask your civil engineering question...")
+    if question:
+        st.session_state.civilai_history.append({"role": "user", "content": question})
+        with st.chat_message("user"):
+            st.markdown(question)
+        try:
+            from openai import OpenAI
+            api_key = st.secrets.get("OPENAI_API_KEY", "")
+            if not api_key:
+                st.error("Add OPENAI_API_KEY in Streamlit Secrets. Never share your API key in chat.")
+            else:
+                client = OpenAI(api_key=api_key)
+                with st.chat_message("assistant"):
+                    with st.spinner("CivilAI is thinking..."):
+                        response = client.chat.completions.create(
+                            model="gpt-4.1-mini",
+                            messages=[
+                                {"role": "system", "content": "You are CivilAI Nepal, a helpful civil engineering assistant. Use SI units and Nepal context where relevant. Explain assumptions and never replace approved design or professional engineering judgment."}
+                            ] + st.session_state.civilai_history,
+                            temperature=0.3,
+                        )
+                        answer = response.choices[0].message.content or "No response returned."
+                        st.markdown(answer)
+                st.session_state.civilai_history.append({"role": "assistant", "content": answer})
+        except Exception as exc:
+            st.error("AI service failed. Check API billing, key permissions and connectivity.")
+            st.caption(str(exc)[:350])
+
+# --------------------------- SHARED BOQ ---------------------------
+DEFAULT_ITEMS = [
+    {"Description": "Site clearance", "Unit": "m²", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Earthwork excavation", "Unit": "m³", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "PCC work", "Unit": "m³", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "RCC work", "Unit": "m³", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Reinforcement steel", "Unit": "kg", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Brick masonry", "Unit": "m³", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Plaster", "Unit": "m²", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Flooring", "Unit": "m²", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Painting", "Unit": "m²", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Plumbing and sanitation", "Unit": "item", "Quantity": 0.0, "Rate (NPR)": 0.0},
+    {"Description": "Electrical installation", "Unit": "item", "Quantity": 0.0, "Rate (NPR)": 0.0},
+]
+
+def render_boq_page(detailed=False):
+    prefix = "detailed_" if detailed else "basic_"
+    st.header("Detailed BOQ Generator" if detailed else "BOQ Generator")
+    st.caption("Enter measured quantities and verified local rates. The app calculates item amounts and project totals.")
+    c1, c2 = st.columns(2)
+    with c1:
+        project_name = st.text_input("Project name", key=prefix + "project_name")
+        client = st.text_input("Client / owner", key=prefix + "client")
+        project_type = st.selectbox("Project type", ["Residential", "Commercial", "Institutional", "Infrastructure", "Other"], key=prefix + "project_type")
+    with c2:
+        location = st.text_input("Project location", key=prefix + "location")
+        prepared_by = st.text_input("Prepared by", key=prefix + "prepared_by")
+    data_key = prefix + "data"
+    if data_key not in st.session_state:
+        st.session_state[data_key] = pd.DataFrame(DEFAULT_ITEMS)
+    edited = st.data_editor(
+        st.session_state[data_key], num_rows="dynamic", hide_index=True,
+        use_container_width=True, key=prefix + "editor",
+        column_config={
+            "Description": st.column_config.TextColumn("Work description", required=True),
+            "Unit": st.column_config.TextColumn("Unit", required=True),
+            "Quantity": st.column_config.NumberColumn("Quantity", min_value=0.0, format="%.3f"),
+            "Rate (NPR)": st.column_config.NumberColumn("Rate (NPR)", min_value=0.0, format="%.2f"),
+        },
+    )
+    st.session_state[data_key] = edited
+    if edited.empty:
+        st.warning("Add at least one BOQ item.")
+        return
+    for col in ["Quantity", "Rate (NPR)"]:
+        edited[col] = pd.to_numeric(edited[col], errors="coerce").fillna(0.0)
+    if (edited["Quantity"] < 0).any() or (edited["Rate (NPR)"] < 0).any():
+        st.error("Quantities and rates cannot be negative.")
+        return
+    boq = edited.copy()
+    boq["Amount (NPR)"] = boq["Quantity"] * boq["Rate (NPR)"]
+    subtotal = float(boq["Amount (NPR)"].sum())
+    st.subheader("Estimate settings")
+    c1, c2, c3 = st.columns(3)
+    contingency_pct = c1.number_input("Contingency (%)", 0.0, 100.0, 5.0, 0.5, key=prefix + "contingency")
+    overhead_pct = c2.number_input("Overhead (%)", 0.0, 100.0, 5.0, 0.5, key=prefix + "overhead")
+    vat_pct = c3.number_input("VAT (%)", 0.0, 100.0, 13.0, 0.5, key=prefix + "vat")
+    contingency, overhead, taxable, vat, total = percentage_summary(subtotal, contingency_pct, overhead_pct, vat_pct)
+    st.subheader("BOQ")
+    st.dataframe(boq, hide_index=True, use_container_width=True)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("BOQ subtotal", money(subtotal))
+    c2.metric("Taxable amount", money(taxable))
+    c3.metric("Estimated total", money(total))
+    summary = [
+        ["Description", "Amount (NPR)"],
+        ["BOQ subtotal", money(subtotal)],
+        ["Contingency", money(contingency)],
+        ["Overhead", money(overhead)],
+        ["Taxable amount", money(taxable)],
+        ["VAT", money(vat)],
+        ["Estimated total", money(total)],
+    ]
+    project_lines = [
+        f"Project: {project_name} | Client: {client}",
+        f"Location: {location} | Type: {project_type} | Prepared by: {prepared_by}",
+        f"Date: {date.today().isoformat()}",
+    ]
+    pdf_rows = [["S.N.", "Description", "Unit", "Quantity", "Rate (NPR)", "Amount (NPR)"]]
+    for i, row in boq.reset_index(drop=True).iterrows():
+        pdf_rows.append([str(i+1), str(row["Description"]), str(row["Unit"]), f'{row["Quantity"]:,.3f}', f'{row["Rate (NPR)"]:,.2f}', f'{row["Amount (NPR)"]:,.2f}'])
+    pdf = make_pdf("BILL OF QUANTITIES", project_lines, pdf_rows, summary,
+                   "Preliminary estimate only. Verify measurements, specifications, rates, applicable VAT, contingency, overhead and project-specific rules before tender or contract use.")
+    csv_buffer = io.StringIO()
+    writer = csv.writer(csv_buffer)
+    writer.writerow(["CivilAI Nepal - BOQ"])
+    writer.writerows([["Project", project_name], ["Client", client], ["Location", location], ["Project type", project_type], ["Prepared by", prepared_by]])
+    writer.writerow([])
+    writer.writerow(["S.N.", "Description", "Unit", "Quantity", "Rate (NPR)", "Amount (NPR)"])
+    for i, row in boq.reset_index(drop=True).iterrows():
+        writer.writerow([i+1, row["Description"], row["Unit"], row["Quantity"], row["Rate (NPR)"], row["Amount (NPR)"]])
+    writer.writerow([])
+    writer.writerows(summary)
+    c1, c2 = st.columns(2)
+    c1.download_button("Download BOQ PDF", pdf, "CivilAI_Nepal_BOQ.pdf", "application/pdf", use_container_width=True)
+    c2.download_button("Download BOQ CSV", csv_buffer.getvalue().encode("utf-8-sig"), "CivilAI_Nepal_BOQ.csv", "text/csv", use_container_width=True)
+    if detailed:
+        st.divider()
+        material_calculators()
+
+# --------------------------- MATERIAL CALCULATORS ---------------------------
+def material_calculators():
+    st.header("Material Quantity Calculators")
+    tool = st.selectbox("Choose calculator", [
+        "Concrete materials", "Brick masonry materials", "Plaster mortar materials",
+        "Floor tile quantity", "Paint quantity", "Reinforcement bar weight"
+    ], key="material_tool")
+    result = None
+    if tool == "Concrete materials":
+        c1, c2, c3 = st.columns(3)
+        volume = c1.number_input("Wet concrete volume (m³)", 0.0, value=1.0, key="mat_cv")
+        factor = c2.number_input("Dry volume factor", 1.0, 2.0, 1.54, key="mat_cf")
+        bag = c3.number_input("Cement bag size (kg)", 1.0, value=50.0, key="mat_cb")
+        c1, c2, c3 = st.columns(3)
+        cr = c1.number_input("Cement ratio", 0.0, value=1.0, key="mat_ccr")
+        sr = c2.number_input("Sand ratio", 0.0, value=1.5, key="mat_csr")
+        ar = c3.number_input("Aggregate ratio", 0.0, value=3.0, key="mat_car")
+        ratio = cr + sr + ar
+        if volume > 0 and ratio > 0:
+            dry = volume * factor
+            cement = dry * cr / ratio * 1440
+            result = [
+                ["Cement", f"{cement:,.1f} kg ({cement/bag:,.2f} bags)", "Assumed cement bulk density 1,440 kg/m³"],
+                ["Sand", f"{dry*sr/ratio:,.3f} m³", "Entered nominal mix ratio"],
+                ["Coarse aggregate", f"{dry*ar/ratio:,.3f} m³", "Entered nominal mix ratio"],
+            ]
+    elif tool == "Brick masonry materials":
+        c1, c2, c3 = st.columns(3)
+        wall = c1.number_input("Wall volume (m³)", 0.0, value=1.0, key="mat_bw")
+        bl = c2.number_input("Brick length (mm)", 1, value=190, key="mat_bl")
+        bw = c3.number_input("Brick width (mm)", 1, value=90, key="mat_bwid")
+        c1, c2, c3 = st.columns(3)
+        bh = c1.number_input("Brick height (mm)", 1, value=90, key="mat_bh")
+        joint = c2.number_input("Mortar joint (mm)", 0, value=10, key="mat_bj")
+        factor = c3.number_input("Mortar dry factor", 1.0, 2.0, 1.33, key="mat_bf")
+        c1, c2 = st.columns(2)
+        cr = c1.number_input("Mortar cement ratio", 0.0, value=1.0, key="mat_bcr")
+        sr = c2.number_input("Mortar sand ratio", 0.0, value=6.0, key="mat_bsr")
+        effective = (bl+joint)*(bw+joint)*(bh+joint)/1e9
+        actual = bl*bw*bh/1e9
+        ratio = cr + sr
+        if wall > 0 and effective > 0 and ratio > 0:
+            count = wall/effective
+            wet = max(0, wall-count*actual)
+            dry = wet*factor
+            cement = dry*cr/ratio*1440
+            result = [
+                ["Bricks", f"{count:,.0f} nos.", "Theoretical count; add project-specific breakage allowance"],
+                ["Cement", f"{cement:,.1f} kg ({cement/50:,.2f} bags)", "Indicative mortar estimate"],
+                ["Sand", f"{dry*sr/ratio:,.3f} m³", "Entered mortar ratio"],
+            ]
+    elif tool == "Plaster mortar materials":
+        c1, c2, c3 = st.columns(3)
+        area = c1.number_input("Plaster area (m²)", 0.0, value=10.0, key="mat_pa")
+        thickness = c2.number_input("Thickness (mm)", 1.0, value=12.0, key="mat_pt")
+        factor = c3.number_input("Dry factor", 1.0, 2.0, 1.33, key="mat_pf")
+        c1, c2 = st.columns(2)
+        cr = c1.number_input("Cement ratio", 0.0, value=1.0, key="mat_pcr")
+        sr = c2.number_input("Sand ratio", 0.0, value=4.0, key="mat_psr")
+        ratio = cr + sr
+        if area > 0 and ratio > 0:
+            dry = area*thickness/1000*factor
+            cement = dry*cr/ratio*1440
+            result = [["Cement", f"{cement:,.1f} kg ({cement/50:,.2f} bags)", "Assumed cement density 1,440 kg/m³"], ["Sand", f"{dry*sr/ratio:,.3f} m³", "Entered plaster ratio"]]
+    elif tool == "Floor tile quantity":
+        c1, c2, c3 = st.columns(3)
+        area = c1.number_input("Floor area (m²)", 0.0, value=20.0, key="mat_ta")
+        length = c2.number_input("Tile length (mm)", 1, value=600, key="mat_tl")
+        width = c3.number_input("Tile width (mm)", 1, value=600, key="mat_tw")
+        waste = st.number_input("Wastage allowance (%)", 0.0, 30.0, 5.0, key="mat_twa")
+        if area > 0:
+            count = area*(1+waste/100)/((length/1000)*(width/1000))
+            result = [["Floor tiles", f"{count:,.0f} nos.", f"Includes user-selected {waste:.1f}% allowance; excludes adhesive/grout"]]
+    elif tool == "Paint quantity":
+        c1, c2, c3 = st.columns(3)
+        area = c1.number_input("Paintable area (m²)", 0.0, value=50.0, key="mat_painta")
+        coats = c2.number_input("Number of coats", 1, 10, 2, key="mat_coats")
+        coverage = c3.number_input("Coverage (m²/litre/coat)", 0.1, value=10.0, key="mat_cov")
+        waste = st.number_input("Wastage allowance (%)", 0.0, 30.0, 5.0, key="mat_paintw")
+        if area > 0 and coverage > 0:
+            litres = area*coats/coverage*(1+waste/100)
+            result = [["Paint", f"{litres:,.2f} litres", "Use the manufacturer's actual coverage for the selected product and surface"]]
+    elif tool == "Reinforcement bar weight":
+        c1, c2, c3 = st.columns(3)
+        dia = c1.number_input("Bar diameter (mm)", 1.0, value=12.0, key="mat_sd")
+        length = c2.number_input("Total bar length (m)", 0.0, value=100.0, key="mat_sl")
+        waste = c3.number_input("Wastage allowance (%)", 0.0, 30.0, 3.0, key="mat_sw")
+        if length > 0:
+            weight = dia*dia/162*length*(1+waste/100)
+            result = [["Reinforcement steel", f"{weight:,.2f} kg", "Approximate d²/162 formula; verify BBS, bends, laps and wastage"]]
+    if result:
+        st.subheader("Calculated material quantities")
+        st.dataframe(pd.DataFrame(result, columns=["Material", "Quantity", "Basis / note"]), hide_index=True, use_container_width=True)
+    else:
+        st.info("Enter valid positive dimensions and ratios to calculate material quantities.")
+
+# --------------------------- TAB 5 ---------------------------
+def cost_estimator():
+    st.header("Project Cost Estimator")
+    st.caption("Preliminary area-based building cost estimate. Enter a verified local rate; no market rate is assumed.")
+    st.info("The example rate is a placeholder only, not a published Nepal market rate.")
+    c1, c2 = st.columns(2)
+    with c1:
+        project = st.text_input("Project name", key="ce_project")
+        project_type = st.selectbox("Building type", ["Residential", "Commercial", "Institutional", "Other"], key="ce_type")
+        floors = st.number_input("Number of floors", 1, 100, 2, key="ce_floors")
+    with c2:
+        location = st.text_input("Project location", key="ce_location")
+        area = st.number_input("Built-up area per floor (sq.ft.)", 1.0, value=1000.0, key="ce_area")
+        rate = st.number_input("Verified construction rate (NPR/sq.ft.)", 0.0, value=3500.0, key="ce_rate")
+    c1, c2, c3 = st.columns(3)
+    contingency_pct = c1.number_input("Contingency (%)", 0.0, 100.0, 5.0, key="ce_cont")
+    overhead_pct = c2.number_input("Overhead (%)", 0.0, 100.0, 5.0, key="ce_over")
+    vat_pct = c3.number_input("VAT (%)", 0.0, 100.0, 13.0, key="ce_vat")
+    total_area = area*floors
+    base = total_area*rate
+    cont, over, taxable, vat, total = percentage_summary(base, contingency_pct, overhead_pct, vat_pct)
+    st.subheader("Cost estimate results")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Total built-up area", f"{total_area:,.2f} sq.ft.")
+    c2.metric("Base construction cost", money(base))
+    c3.metric("Estimated project total", money(total))
+    estimate_rows = [
+        ["Cost component", "Amount (NPR)"],
+        ["Base construction cost", money(base)],
+        ["Contingency", money(cont)],
+        ["Overhead", money(over)],
+        ["Taxable amount", money(taxable)],
+        ["VAT", money(vat)],
+        ["Estimated total", money(total)],
+    ]
+    st.table(pd.DataFrame(estimate_rows[1:], columns=estimate_rows[0]))
+    pdf = make_pdf(
+        "PROJECT COST ESTIMATE",
+        [f"Project: {project} | Type: {project_type}", f"Location: {location} | Floors: {floors}", f"Area per floor: {area:,.2f} sq.ft. | Total area: {total_area:,.2f} sq.ft.", f"Entered rate: {money(rate)} per sq.ft. | Date: {date.today().isoformat()}"],
+        [["Cost component", "Amount (NPR)"]] + [[r[0], r[1]] for r in estimate_rows[1:]],
+        notes="Preliminary area-based estimate only. Confirm scope, specifications, local rates, applicable tax treatment and project-specific rules before tender or contract use."
+    )
+    st.download_button("Download cost estimate PDF", pdf, "CivilAI_Nepal_Cost_Estimate.pdf", "application/pdf")
+
+# --------------------------- SIX TABS ---------------------------
+tabs = st.tabs([
     "Concrete Calculator",
     "Brickwork Calculator",
-    "About Us"
+    "AI Engineering Assistant",
+    "BOQ Generator",
+    "Cost Estimator",
+    "Detailed BOQ & Materials",
 ])
 
-with tab1:
-    st.header("Concrete Volume Calculator")
+with tabs[0]:
+    concrete_calculator()
+with tabs[1]:
+    brickwork_calculator()
+with tabs[2]:
+    ai_assistant()
+with tabs[3]:
+    render_boq_page(detailed=False)
+with tabs[4]:
+    cost_estimator()
+with tabs[5]:
+    render_boq_page(detailed=True)
 
-    length = st.number_input("Length (m)", min_value=0.0, value=5.0)
-    width = st.number_input("Width (m)", min_value=0.0, value=4.0)
-    depth = st.number_input("Depth (m)", min_value=0.0, value=0.15)
-
-    if st.button("Calculate Concrete"):
-        volume = length * width * depth
-        st.metric("Concrete Volume", f"{volume:.3f} m³")
-
-with tab2:
-    st.header("Brickwork Calculator")
-
-    wall_length = st.number_input("Wall Length (m)", min_value=0.0, value=5.0)
-    wall_height = st.number_input("Wall Height (m)", min_value=0.0, value=3.0)
-    thickness = st.number_input("Wall Thickness (m)", min_value=0.0, value=0.23)
-
-    if st.button("Calculate Brickwork"):
-        volume = wall_length * wall_height * thickness
-        bricks = volume * 500
-
-        st.metric("Brickwork Volume", f"{volume:.3f} m³")
-        st.metric("Approximate Bricks", f"{bricks:.0f}")
-
-with tab3:
-    st.header("About CivilAI Nepal")
-    st.write("""
-    CivilAI Nepal aims to simplify civil engineering.
-
-    Our future features:
-    - AI Engineering Assistant
-    - BOQ Generator
-    - Quantity Estimation
-    - Construction Cost Estimation
-    - Drawing Analysis
-    """)
-
+st.divider()
+st.markdown(
+    "<div style='text-align:center'>"
+    "<b>CivilAI Nepal</b><br>Engineering Technology for Nepal"
+    "</div>",
+    unsafe_allow_html=True,
+)
 st.caption(
-    "Educational prototype. Verify all estimates "
-    "against project specifications and professional advice."
+    "Professional-use caution: These tools provide preliminary estimates, not certified designs or tender quantities. "
+    "Verify drawings, specifications, local rates, applicable VAT, contingency, overhead and measurement rules."
 )
