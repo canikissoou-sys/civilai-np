@@ -357,8 +357,18 @@ with tabs[4]:
             bh=st.number_input("Brick height (mm)",1.0,value=75.0,key="w_bh")
             joint=st.number_input("Mortar joint (mm)",0.0,value=10.0,key="w_j")
         m1,m2=st.columns(2)
-        mcr=m1.number_input("Mortar cement ratio",0,min_value=0,value=1,key="w_mcr")
-        msr=m2.number_input("Mortar sand ratio",0,min_value=0,value=6,key="w_msr")
+       mcr = m1.number_input(
+    "Mortar cement ratio",
+    min_value=0,
+    value=1,
+    key="w_mcr"
+)
+   msr = m2.number_input(
+    "Mortar sand ratio",
+    min_value=0,
+    value=6,
+    key="w_msr"
+)
         if st.button("Calculate Brickwork",key="calc_brickwork"):
             wall=wl*wh*wt; unitvol=((bl+joint)*(bw+joint)*(bh+joint))/1_000_000_000
             if unitvol<=0 or mcr+msr<=0: st.error("Check dimensions and mortar ratio.")
