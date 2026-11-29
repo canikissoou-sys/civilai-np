@@ -1,589 +1,510 @@
 import streamlit as st
 import pandas as pd
-import json
-import io
-import uuid
-from datetime import datetime, date, timedelta
+import json, io, uuid
+from datetime import date, datetime, timedelta
 from html import escape
-from pypdf import PdfReader
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 
-# =========================================================
-# CIVILAI NEPAL - PHASE 4A (INTEGRATED)
-# Preserves Phase 3 modules and adds preliminary RCC tools.
-# =========================================================
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.lib.units import mm
 
 st.set_page_config(page_title="CivilAI Nepal", page_icon="🏗️", layout="wide")
 
+# ---------------- THEME ----------------
 st.markdown("""
 <style>
-.main {background-color:#f7f9fc;}
-.block-container {padding-top:1.3rem; padding-bottom:2rem;}
-.hero {background:linear-gradient(120deg,#12345a,#176b87);padding:22px;border-radius:12px;color:white;margin-bottom:15px;}
-.hero h1 {color:white;margin:0;font-size:32px;}
-.hero p {color:#e7f2fa;margin:5px 0 0 0;}
-div[data-testid="stMetric"] {background:white;padding:13px;border:1px solid #e4eaf0;border-radius:10px;}
+:root { --navy:#10243A; --blue:#1769AA; --cyan:#00A6A6; --gold:#F2B544; }
+.stApp {background:linear-gradient(135deg,#f4f8fc 0%,#eef4f8 55%,#f8fbfd 100%);}
+[data-testid="stHeader"] {background:rgba(255,255,255,.86);}
+[data-testid="stSidebar"] {background:linear-gradient(180deg,#10243A,#173D5C); color:white;}
+[data-testid="stSidebar"] * {color:white;}
+h1,h2,h3 {color:#102f4b;}
+.hero {background:linear-gradient(110deg,#10243A,#1769AA 62%,#00A6A6);padding:24px 28px;border-radius:18px;color:white;margin-bottom:18px;box-shadow:0 8px 24px #173d5c22;}
+.hero h1 {color:white;margin:0;font-size:2.1rem;}
+.hero p {color:#eaf6ff;margin:6px 0 0 0;}
+.kpi {background:white;border:1px solid #dce7f0;border-left:5px solid #00A6A6;border-radius:13px;padding:14px 16px;box-shadow:0 4px 14px #173d5c0d;}
+.kpi small {color:#60758a;font-weight:600;}
+.kpi strong {display:block;color:#102f4b;font-size:1.45rem;margin-top:4px;}
+div.stButton > button {background:linear-gradient(90deg,#1769AA,#00A6A6);color:white;border:0;border-radius:9px;font-weight:650;}
+div.stButton > button:hover {background:linear-gradient(90deg,#124f83,#008888);color:white;}
+.stDownloadButton button {background:#e6f3f8;color:#123b59;border:1px solid #b7d7e6;border-radius:9px;}
+div[data-testid="stMetric"] {background:white;border:1px solid #dce7f0;padding:12px;border-radius:12px;}
+div[data-testid="stTabs"] button {font-weight:650;}
+.note {background:#fff7e5;border-left:4px solid #F2B544;padding:10px 14px;border-radius:8px;color:#654a12;}
+.good {background:#e8f7f3;border-left:4px solid #00A68A;padding:10px 14px;border-radius:8px;}
 </style>
 """, unsafe_allow_html=True)
 
-DEFAULT_RATES = [
-    {"Material":"Cement","Unit":"bag","Rate":900.0},
-    {"Material":"Sand","Unit":"m3","Rate":2500.0},
-    {"Material":"Aggregate","Unit":"m3","Rate":2800.0},
-    {"Material":"Reinforcement Steel","Unit":"kg","Rate":110.0},
-    {"Material":"Bricks","Unit":"piece","Rate":18.0},
-    {"Material":"Water","Unit":"m3","Rate":100.0},
-    {"Material":"Mason","Unit":"day","Rate":1800.0},
-    {"Material":"Helper","Unit":"day","Rate":1200.0},
-    {"Material":"Carpenter","Unit":"day","Rate":2000.0},
-    {"Material":"Bar Bender","Unit":"day","Rate":1800.0},
-    {"Material":"Excavator","Unit":"hour","Rate":4500.0},
-    {"Material":"Transport","Unit":"trip","Rate":5000.0},
-]
-DEFAULT_BOQ = [
-    {"Item No.":1,"Description":"Earthwork excavation","Unit":"m3","Quantity":0.0,"Rate (NPR)":0.0,"Amount (NPR)":0.0},
-    {"Item No.":2,"Description":"PCC work","Unit":"m3","Quantity":0.0,"Rate (NPR)":0.0,"Amount (NPR)":0.0},
-    {"Item No.":3,"Description":"RCC work","Unit":"m3","Quantity":0.0,"Rate (NPR)":0.0,"Amount (NPR)":0.0},
-    {"Item No.":4,"Description":"Brick masonry","Unit":"m3","Quantity":0.0,"Rate (NPR)":0.0,"Amount (NPR)":0.0},
-]
-DEFAULT_ACTIVITIES = [
-    {"Activity":"Site clearance","Start Date":date.today().isoformat(),"Duration (days)":3,"Progress (%)":0},
-    {"Activity":"Excavation","Start Date":date.today().isoformat(),"Duration (days)":7,"Progress (%)":0},
-    {"Activity":"Foundation","Start Date":(date.today()+timedelta(days=7)).isoformat(),"Duration (days)":14,"Progress (%)":0},
-]
-DEFAULT_EXPENSES = [
-    {"Date":date.today().isoformat(),"Category":"Material","Description":"Example entry - edit or delete","Quantity":0.0,"Unit":"item","Rate (NPR)":0.0,"Amount (NPR)":0.0,"Paid To":""}
-]
+# ---------------- DATA + HELPERS ----------------
+def init():
+    defaults = {
+        "projects": [], "boq": [], "expenses": [], "schedule": [],
+        "rates": {
+            "Earth excavation": 450, "Filling and compaction": 650,
+            "Sub-base (per m3)": 3200, "Base course (per m3)": 4200,
+            "Bituminous works (per m2)": 1250, "PCC (per m3)": 12500,
+            "RCC (per m3)": 16500, "Reinforcement (per kg)": 145,
+            "Formwork (per m2)": 1100, "Brick masonry (per m3)": 14500,
+            "Stone masonry (per m3)": 11500, "Drain concrete (per m3)": 15500,
+            "Gabion (per m3)": 8500, "Pipe culvert (per m)": 6500,
+            "Painting (per m2)": 250, "Labour allowance": 0
+        },
+        "company": {"name":"CivilAI Nepal","address":"Nepal","phone":"","email":"","vat":"","currency":"NPR"}
+    }
+    for k,v in defaults.items():
+        if k not in st.session_state: st.session_state[k] = v
+init()
 
-def new_project(name="New Construction Project"):
-    pid = str(uuid.uuid4())[:8]
-    return {"id":pid,"name":name,"client":"","location":"","engineer":"","date":date.today().isoformat(),
-            "description":"","overhead":5.0,"contingency":3.0,"vat":13.0,
-            "boq":[x.copy() for x in DEFAULT_BOQ],"activities":[x.copy() for x in DEFAULT_ACTIVITIES],
-            "expenses":[x.copy() for x in DEFAULT_EXPENSES],"takeoff":[]}
+def n(x):
+    try: return max(0.0, float(x))
+    except: return 0.0
 
-if "projects" not in st.session_state:
-    p = new_project("My First Project")
-    st.session_state.projects = {p["id"]:p}
-    st.session_state.active_project = p["id"]
-if "rates" not in st.session_state:
-    st.session_state.rates = [x.copy() for x in DEFAULT_RATES]
-if "company" not in st.session_state:
-    st.session_state.company = {"name":"CivilAI Nepal","address":"Nepal","phone":"","email":"","pan":"",
-        "registration":"","engineer":"","quotation_prefix":"CAN","quotation_number":1}
-if "quotation_terms" not in st.session_state:
-    st.session_state.quotation_terms = ("1. This quotation is based on the quantities and rates shown.\n"
-        "2. Actual site conditions may affect the final cost.\n"
-        "3. Payment terms shall be agreed between the parties.\n"
-        "4. All measurements should be verified before execution.")
-if "company_logo" not in st.session_state:
-    st.session_state.company_logo = None
+def money(x):
+    return f"NPR {float(x):,.2f}"
 
-projects = st.session_state.projects
-if not projects:
-    p = new_project()
-    projects[p["id"]] = p
-    st.session_state.active_project = p["id"]
-if st.session_state.get("active_project") not in projects:
-    st.session_state.active_project = list(projects.keys())[0]
-active_id = st.session_state.active_project
-project = projects[active_id]
+def df_download(df, filename, label="⬇️ Download CSV"):
+    st.download_button(label, df.to_csv(index=False).encode("utf-8-sig"),
+                       file_name=filename, mime="text/csv", key=f"dl_{filename}")
 
-def money(value):
-    try: return f"NPR {float(value):,.2f}"
-    except Exception: return "NPR 0.00"
-
-def numeric_column(df, name):
-    df[name] = pd.to_numeric(df[name], errors="coerce").fillna(0)
-    return df
-
-def clean_boq(data):
-    cols = ["Item No.","Description","Unit","Quantity","Rate (NPR)","Amount (NPR)"]
-    df = pd.DataFrame(data)
-    for c in cols:
-        if c not in df.columns: df[c] = 0 if c in ["Item No.","Quantity","Rate (NPR)","Amount (NPR)"] else ""
-    df = df[cols].copy()
-    for c in ["Item No.","Quantity","Rate (NPR)"]: df = numeric_column(df,c)
-    df["Amount (NPR)"] = df["Quantity"] * df["Rate (NPR)"]
-    return df
-
-def clean_expenses(data):
-    cols = ["Date","Category","Description","Quantity","Unit","Rate (NPR)","Amount (NPR)","Paid To"]
-    df = pd.DataFrame(data)
-    for c in cols:
-        if c not in df.columns: df[c] = 0 if c in ["Quantity","Rate (NPR)","Amount (NPR)"] else ""
-    df = df[cols].copy()
-    for c in ["Quantity","Rate (NPR)"]: df = numeric_column(df,c)
-    df["Amount (NPR)"] = df["Quantity"] * df["Rate (NPR)"]
-    return df
-
-def clean_activities(data):
-    cols = ["Activity","Start Date","Duration (days)","Progress (%)"]
-    df = pd.DataFrame(data)
-    for c in cols:
-        if c not in df.columns: df[c] = 0 if c in ["Duration (days)","Progress (%)"] else ""
-    df = df[cols].copy()
-    for c in ["Duration (days)","Progress (%)"]: df = numeric_column(df,c)
-    df["Progress (%)"] = df["Progress (%)"].clip(0,100)
-    return df
-
-def project_costs(p):
-    df = clean_boq(p.get("boq",[]))
-    direct = float(df["Amount (NPR)"].sum())
-    oh = direct * float(p.get("overhead",5))/100
-    contingency = direct * float(p.get("contingency",3))/100
-    subtotal = direct + oh + contingency
-    vat = subtotal * float(p.get("vat",13))/100
-    return {"direct":direct,"overhead":oh,"contingency":contingency,"subtotal":subtotal,
-            "vat":vat,"grand_total":subtotal+vat,"boq":df}
-
-def expense_total(p):
-    return float(clean_expenses(p.get("expenses",[]))["Amount (NPR)"].sum())
-
-def safe_date(value):
-    try: return date.fromisoformat(str(value))
-    except Exception: return date.today()
-
-def pdf_table(data,widths):
-    t = Table(data,colWidths=widths,repeatRows=1)
-    t.setStyle(TableStyle([
-        ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#12345a")),
-        ("TEXTCOLOR",(0,0),(-1,0),colors.white),("GRID",(0,0),(-1,-1),0.4,colors.grey),
-        ("FONTSIZE",(0,0),(-1,-1),7),("PADDING",(0,0),(-1,-1),5),
-        ("VALIGN",(0,0),(-1,-1),"MIDDLE")]))
-    return t
-
-def add_pdf_header(story,title):
+def pdf_bytes(title, rows, subtitle="Preliminary estimate"):
+    buff = io.BytesIO()
+    doc = SimpleDocTemplate(buff, pagesize=landscape(A4), rightMargin=14*mm,leftMargin=14*mm,topMargin=14*mm,bottomMargin=14*mm)
     styles=getSampleStyleSheet()
-    co=st.session_state.company
-    story.append(Paragraph(escape(co.get("name","CivilAI Nepal")),styles["Title"]))
-    contact=" | ".join([str(co.get("address","")),str(co.get("phone","")),str(co.get("email",""))])
-    story.append(Paragraph(escape(contact),styles["Normal"]))
-    story.append(Spacer(1,8)); story.append(Paragraph(escape(title),styles["Heading2"])); story.append(Spacer(1,12))
+    story=[Paragraph(escape(st.session_state.company.get("name","CivilAI Nepal")),styles["Title"]),
+           Paragraph(escape(title),styles["Heading2"]),
+           Paragraph(escape(subtitle),styles["Normal"]),Spacer(1,8)]
+    data=[["SN","Description","Unit","Quantity","Rate (NPR)","Amount (NPR)"]]
+    for i,r in enumerate(rows,1):
+        data.append([str(i),str(r.get("description","")),str(r.get("unit","")),f'{n(r.get("quantity",0)):,.3f}',f'{n(r.get("rate",0)):,.2f}',f'{n(r.get("amount",0)):,.2f}'])
+    if len(data)==1: data.append(["-","No items","","","",""])
+    t=Table(data,repeatRows=1,colWidths=[12*mm,100*mm,20*mm,25*mm,32*mm,35*mm])
+    t.setStyle(TableStyle([
+        ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#123B59")),
+        ("TEXTCOLOR",(0,0),(-1,0),colors.white),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),
+        ("GRID",(0,0),(-1,-1),.4,colors.HexColor("#cbd8e2")),
+        ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#edf5fa")]),
+        ("ALIGN",(3,1),(-1,-1),"RIGHT"),("VALIGN",(0,0),(-1,-1),"MIDDLE"),
+        ("FONTSIZE",(0,0),(-1,-1),8),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)
+    ]))
+    story.append(t)
+    doc.build(story)
+    return buff.getvalue()
 
-def make_estimate_pdf(p):
-    buf=io.BytesIO()
-    doc=SimpleDocTemplate(buf,pagesize=A4,rightMargin=30,leftMargin=30,topMargin=35,bottomMargin=35)
-    styles=getSampleStyleSheet(); story=[]; add_pdf_header(story,"PROJECT COST ESTIMATE")
-    res=project_costs(p)
-    info=[["Project",str(p.get("name",""))],["Client",str(p.get("client",""))],["Location",str(p.get("location",""))],
-          ["Prepared By",str(p.get("engineer",""))],["Date",str(p.get("date",""))]]
-    story.append(pdf_table(info,[110,390])); story.append(Spacer(1,14))
-    story.append(Paragraph("Bill of Quantities",styles["Heading2"]))
-    rows=[["No.","Description","Unit","Qty","Rate","Amount"]]
-    for _,r in res["boq"].iterrows():
-        rows.append([str(r["Item No."]),Paragraph(escape(str(r["Description"])),styles["BodyText"]),str(r["Unit"]),
-                     f'{r["Quantity"]:,.2f}',f'{r["Rate (NPR)"]:,.2f}',f'{r["Amount (NPR)"]:,.2f}'])
-    story.append(pdf_table(rows,[30,175,40,55,85,95])); story.append(Spacer(1,14))
-    summary=[["Cost Description","Amount (NPR)"],["Direct Cost",f'{res["direct"]:,.2f}'],
-        ["Overhead",f'{res["overhead"]:,.2f}'],["Contingency",f'{res["contingency"]:,.2f}'],
-        ["Subtotal",f'{res["subtotal"]:,.2f}'],["VAT",f'{res["vat"]:,.2f}'],["Grand Total",f'{res["grand_total"]:,.2f}']]
-    story.append(Paragraph("Cost Summary",styles["Heading2"])); story.append(pdf_table(summary,[300,180]))
-    story.append(Spacer(1,15)); story.append(Paragraph("Indicative estimate only. Verify drawings, quantities, rates, specifications and tax treatment before contractual use.",styles["Italic"]))
-    doc.build(story); buf.seek(0); return buf.getvalue()
+def add_boq_row(desc,unit,qty,rate,source="Manual"):
+    st.session_state.boq.append({"description":desc,"unit":unit,"quantity":n(qty),"rate":n(rate),"amount":n(qty)*n(rate),"source":source})
 
-def make_quotation_pdf(p,terms,qno):
-    buf=io.BytesIO(); doc=SimpleDocTemplate(buf,pagesize=A4,rightMargin=40,leftMargin=40,topMargin=35,bottomMargin=35)
-    styles=getSampleStyleSheet(); story=[]; add_pdf_header(story,"CONSTRUCTION WORK QUOTATION")
-    res=project_costs(p)
-    info=[["Quotation Number",qno],["Date",date.today().isoformat()],["Project",str(p.get("name",""))],
-          ["Client",str(p.get("client",""))],["Location",str(p.get("location",""))]]
-    story.append(pdf_table(info,[130,350])); story.append(Spacer(1,15))
-    story.append(Paragraph("We are pleased to submit the following estimated construction cost for your consideration.",styles["BodyText"]))
-    summary=[["Description","Amount (NPR)"],["Direct BOQ Cost",f'{res["direct"]:,.2f}'],["Overhead",f'{res["overhead"]:,.2f}'],
-        ["Contingency",f'{res["contingency"]:,.2f}'],["VAT",f'{res["vat"]:,.2f}'],["TOTAL QUOTATION",f'{res["grand_total"]:,.2f}']]
-    story.append(Spacer(1,12)); story.append(pdf_table(summary,[300,180])); story.append(Spacer(1,18))
-    story.append(Paragraph("Terms and Conditions",styles["Heading2"]))
-    for line in terms.splitlines():
-        if line.strip(): story.append(Paragraph(escape(line),styles["BodyText"])); story.append(Spacer(1,5))
-    story.append(Spacer(1,25)); story.append(Paragraph("Prepared By: __________________________",styles["BodyText"]))
-    story.append(Spacer(1,15)); story.append(Paragraph("Client Approval: ________________________",styles["BodyText"]))
-    doc.build(story); buf.seek(0); return buf.getvalue()
+def show_estimate(rows, prefix):
+    df=pd.DataFrame(rows)
+    if df.empty:
+        st.info("No calculated items yet.")
+        return
+    df["amount"]=df["quantity"]*df["rate"]
+    direct=float(df["amount"].sum())
+    c1,c2,c3=st.columns(3)
+    with c1: st.metric("Direct cost",money(direct))
+    with c2: overhead=st.number_input("Overhead (%)",0.0,50.0,5.0,.5,key=f"{prefix}_oh")
+    with c3: contingency=st.number_input("Contingency (%)",0.0,30.0,3.0,.5,key=f"{prefix}_cont")
+    base=direct*(1+overhead/100+contingency/100)
+    vat=st.number_input("VAT (%)",0.0,30.0,13.0,.5,key=f"{prefix}_vat")
+    total=base*(1+vat/100)
+    st.metric("Estimated total including VAT",money(total))
+    st.dataframe(df, use_container_width=True, hide_index=True)
+    df_download(df,f"{prefix}_estimate.csv")
+    st.download_button("📄 Download PDF report",pdf_bytes(prefix.title()+" Estimate",df.to_dict("records")),
+                       file_name=f"{prefix}_estimate.pdf",mime="application/pdf",key=f"{prefix}_pdf")
+    return df
 
-# Header and workspace
-co=st.session_state.company
-st.markdown(f'<div class="hero"><h1>🏗️ {escape(co.get("name","CivilAI Nepal"))}</h1><p>Advanced Civil Engineering • BOQ • Project Management • Cost Estimation</p></div>',unsafe_allow_html=True)
+def header():
+    st.markdown('<div class="hero"><h1>🏗️ CivilAI Nepal</h1><p>Professional civil engineering workspace • BOQ • Cost estimation • Road & bridge quantities</p></div>',unsafe_allow_html=True)
+header()
+
 with st.sidebar:
-    st.header("Project Workspace")
-    ids=list(st.session_state.projects.keys())
-    selected=st.selectbox("Select Active Project",ids,index=ids.index(st.session_state.active_project),
-                          format_func=lambda x:st.session_state.projects[x]["name"])
-    if selected != st.session_state.active_project:
-        st.session_state.active_project=selected
-        st.rerun()
-    st.divider(); st.caption("Currency: NPR"); st.caption("CivilAI Nepal - Phase 4A")
+    st.markdown("## 🏗️ CivilAI Nepal")
+    st.caption("Engineering • Estimation • Reporting")
+    st.markdown("---")
+    st.markdown("**Project workspace**")
+    project_names=[p["name"] for p in st.session_state.projects]
+    selected=st.selectbox("Active project",["General / Unassigned"]+project_names,key="active_project")
+    st.markdown("---")
+    st.caption("Phase 4B • Build 2026")
+    st.caption("Core calculations work without paid AI credits.")
 
-tabs=st.tabs(["Dashboard","Projects","BOQ","Cost Estimator","Materials","Nepal Rates","PDF Reports",
-              "Quotation","Drawing Takeoff","Schedule","Expenses","Company Settings","RCC Engineering"])
+tabs=st.tabs([
+"📊 Dashboard","📁 Projects","📋 BOQ","💰 Cost Estimator","🧱 Materials",
+"🇳🇵 Nepal Rates","📄 PDF Reports","🧾 Quotation","📐 Drawing Takeoff",
+"📅 Schedule","💳 Expenses","⚙️ Company","🏢 RCC Screening",
+"🛣️ Road & Highway","🌉 Bridge Estimator"
+])
 
-# 1 Dashboard
+# 1 DASHBOARD
 with tabs[0]:
-    st.header("Project Dashboard")
-    res=project_costs(project); spent=expense_total(project)
+    st.subheader("Project overview")
+    total_boq=sum(n(x.get("quantity",0))*n(x.get("rate",0)) for x in st.session_state.boq)
+    exp=sum(n(x.get("amount",0)) for x in st.session_state.expenses)
     a,b,c,d=st.columns(4)
-    a.metric("Estimated Cost",money(res["grand_total"])); b.metric("Actual Expenses",money(spent))
-    c.metric("Budget Balance",money(res["grand_total"]-spent)); d.metric("BOQ Items",len(res["boq"]))
-    st.subheader("Project Details")
-    l,r=st.columns(2)
-    with l:
-        st.write("**Project:**",project["name"]); st.write("**Client:**",project.get("client","")); st.write("**Location:**",project.get("location",""))
-    with r:
-        st.write("**Engineer:**",project.get("engineer","")); st.write("**Project Date:**",project.get("date",""))
-        st.write("**Expenses Recorded:**",len(project.get("expenses",[])))
-    st.subheader("Estimated Cost Breakdown")
-    bd=pd.DataFrame({"Cost Component":["Direct Cost","Overhead","Contingency","VAT"],
-        "Amount":[res["direct"],res["overhead"],res["contingency"],res["vat"]]})
-    if res["grand_total"]>0: st.bar_chart(bd.set_index("Cost Component"))
-    else: st.info("Enter BOQ quantities and rates to view cost breakdown.")
-    st.subheader("Recent Expenses")
-    st.dataframe(clean_expenses(project.get("expenses",[])).tail(5),use_container_width=True,hide_index=True)
+    for col,label,val in [(a,"Projects",len(st.session_state.projects)),(b,"BOQ items",len(st.session_state.boq)),(c,"BOQ value",money(total_boq)),(d,"Recorded expenses",money(exp))]:
+        with col: st.markdown(f'<div class="kpi"><small>{label}</small><strong>{val}</strong></div>',unsafe_allow_html=True)
+    st.markdown("### Modules")
+    st.write("Use the tabs above to manage projects, prepare BOQs, calculate quantities, estimate costs and generate reports.")
+    st.markdown('<div class="note">Engineering calculations are preliminary estimating aids. Verify drawings, specifications, site conditions, applicable Nepal standards and current market rates before use.</div>',unsafe_allow_html=True)
+    if st.session_state.projects:
+        st.dataframe(pd.DataFrame(st.session_state.projects),use_container_width=True,hide_index=True)
 
-# 2 Projects
+# 2 PROJECTS
 with tabs[1]:
-    st.header("Project Management")
-    new_name=st.text_input("New project name",placeholder="Example: Kathmandu Residential Building",key="create_project_name")
-    if st.button("Create New Project"):
-        if new_name.strip():
-            p=new_project(new_name.strip()); st.session_state.projects[p["id"]]=p
-            st.session_state.active_project=p["id"]; st.success("Project created."); st.rerun()
-        else: st.warning("Enter a project name.")
-    st.divider(); st.subheader("Edit Current Project")
+    st.subheader("Project register")
     with st.form("project_form"):
-        pname=st.text_input("Project Name",value=project["name"])
-        client=st.text_input("Client Name",value=project.get("client",""))
-        location=st.text_input("Project Location",value=project.get("location",""))
-        engineer=st.text_input("Prepared By",value=project.get("engineer",""))
-        pdate=st.text_input("Project Date (YYYY-MM-DD)",value=project.get("date",""))
-        desc=st.text_area("Description",value=project.get("description",""))
-        save=st.form_submit_button("Save Project Details")
-        if save:
-            project.update({"name":pname.strip() or "Untitled Project","client":client,"location":location,
-                            "engineer":engineer,"date":pdate,"description":desc})
-            st.success("Project details saved."); st.rerun()
-    st.divider(); st.subheader("Backup and Restore")
-    backup={"application":"CivilAI Nepal","backup_date":datetime.now().isoformat(),
-            "projects":st.session_state.projects,"rates":st.session_state.rates,"company":st.session_state.company,
-            "quotation_terms":st.session_state.quotation_terms}
-    st.download_button("Download All Projects Backup (JSON)",data=json.dumps(backup,indent=2,default=str),
-                       file_name="CivilAI_Nepal_Backup.json",mime="application/json",key="backup_json")
-    uploaded=st.file_uploader("Upload an earlier CivilAI JSON backup",type=["json"],key="restore_json")
-    if uploaded and st.button("Restore Backup"):
-        try:
-            data=json.load(uploaded); restored=data.get("projects")
-            if not isinstance(restored,dict) or not restored: raise ValueError("Backup contains no projects.")
-            st.session_state.projects=restored; st.session_state.active_project=list(restored.keys())[0]
-            if isinstance(data.get("rates"),list): st.session_state.rates=data["rates"]
-            if isinstance(data.get("company"),dict): st.session_state.company=data["company"]
-            if isinstance(data.get("quotation_terms"),str): st.session_state.quotation_terms=data["quotation_terms"]
-            st.success("Backup restored."); st.rerun()
-        except Exception as e: st.error(f"Restore failed: {e}")
-    st.divider(); st.subheader("Delete Current Project")
-    if len(st.session_state.projects)>1:
-        confirm=st.checkbox("Confirm deletion of this project",key="confirm_delete_project")
-        if st.button("Delete Project",disabled=not confirm):
-            del st.session_state.projects[active_id]; st.session_state.active_project=list(st.session_state.projects.keys())[0]; st.rerun()
-    else: st.info("Create another project before deleting this one.")
+        x1,x2=st.columns(2)
+        pname=x1.text_input("Project name")
+        client=x2.text_input("Client / employer")
+        location=x1.text_input("Location",placeholder="District, Province")
+        ptype=x2.selectbox("Project type",["Building","Road","Bridge","Water supply","Drainage","Other"])
+        start=x1.date_input("Start date",date.today())
+        end=x2.date_input("Target completion",date.today()+timedelta(days=180))
+        budget=st.number_input("Budget (NPR)",0.0, value=0.0, step=100000.0)
+        if st.form_submit_button("➕ Add project"):
+            if pname.strip():
+                st.session_state.projects.append({"id":str(uuid.uuid4())[:8],"name":pname.strip(),"client":client,"location":location,"type":ptype,"start":str(start),"target":str(end),"budget":budget})
+                st.success("Project added.")
+            else: st.warning("Enter a project name.")
+    if st.session_state.projects:
+        st.dataframe(pd.DataFrame(st.session_state.projects),use_container_width=True,hide_index=True)
+        pid=st.selectbox("Select project to remove",options=[p["id"] for p in st.session_state.projects],format_func=lambda v: next(p["name"] for p in st.session_state.projects if p["id"]==v))
+        if st.button("🗑️ Delete selected project"):
+            st.session_state.projects=[p for p in st.session_state.projects if p["id"]!=pid]
+            st.rerun()
 
 # 3 BOQ
 with tabs[2]:
-    st.header("Advanced Bill of Quantities")
-    boq=clean_boq(project.get("boq",DEFAULT_BOQ))
-    edited=st.data_editor(boq,num_rows="dynamic",use_container_width=True,hide_index=True,key=f"boq_editor_{active_id}",
-        column_config={"Item No.":st.column_config.NumberColumn("Item No.",min_value=1,step=1),
-        "Description":st.column_config.TextColumn("Description"),"Unit":st.column_config.TextColumn("Unit"),
-        "Quantity":st.column_config.NumberColumn("Quantity",min_value=0.0,format="%.3f"),
-        "Rate (NPR)":st.column_config.NumberColumn("Rate (NPR)",min_value=0.0,format="%.2f"),
-        "Amount (NPR)":st.column_config.NumberColumn("Amount (NPR)",disabled=True,format="%.2f")})
-    edited=clean_boq(edited); st.metric("BOQ Direct Cost",money(edited["Amount (NPR)"].sum()))
-    if st.button("Save BOQ"):
-        project["boq"]=edited.to_dict(orient="records"); st.success("BOQ saved."); st.rerun()
-    st.download_button("Download BOQ CSV",data=edited.to_csv(index=False).encode("utf-8"),
-        file_name="CivilAI_BOQ.csv",mime="text/csv",key="boq_csv_tab")
+    st.subheader("Bill of Quantities")
+    with st.form("boq_form"):
+        a,b,c=st.columns([3,1,1])
+        desc=a.text_input("Item description")
+        unit=b.selectbox("Unit",["m","m2","m3","kg","ton","No.","LS","day"])
+        qty=c.number_input("Quantity",0.0,step=0.1)
+        rate=st.number_input("Rate (NPR)",0.0,step=10.0)
+        if st.form_submit_button("Add BOQ item"):
+            if desc.strip(): add_boq_row(desc,unit,qty,rate)
+    if st.session_state.boq:
+        bdf=pd.DataFrame(st.session_state.boq)
+        edited=st.data_editor(bdf,use_container_width=True,num_rows="dynamic",key="boq_editor")
+        if st.button("Save BOQ edits"):
+            st.session_state.boq=edited.fillna(0).to_dict("records")
+            for r in st.session_state.boq: r["amount"]=n(r.get("quantity"))*n(r.get("rate"))
+            st.success("BOQ updated.")
+        st.metric("BOQ subtotal",money(sum(n(r.get("quantity"))*n(r.get("rate")) for r in st.session_state.boq)))
+        df_download(pd.DataFrame(st.session_state.boq),"civilai_boq.csv")
+        if st.button("Clear all BOQ items"):
+            st.session_state.boq=[]; st.rerun()
+    else: st.info("Add BOQ items or send quantities from an estimator.")
 
-# 4 Cost Estimator
+# 4 COST ESTIMATOR
 with tabs[3]:
-    st.header("Project Cost Estimator")
-    x,y,z=st.columns(3)
-    project["overhead"]=x.number_input("Overhead (%)",0.0,100.0,float(project.get("overhead",5)),0.5,key=f"overhead_{active_id}")
-    project["contingency"]=y.number_input("Contingency (%)",0.0,100.0,float(project.get("contingency",3)),0.5,key=f"contingency_{active_id}")
-    project["vat"]=z.number_input("VAT (%)",0.0,100.0,float(project.get("vat",13)),0.5,key=f"vat_{active_id}")
-    res=project_costs(project); st.subheader("Cost Summary")
-    for label,key in [("Direct Cost","direct"),("Overhead","overhead"),("Contingency","contingency"),("Subtotal","subtotal"),("VAT","vat"),("Grand Total","grand_total")]:
-        st.write(f"**{label}:** {money(res[key])}")
-    st.success(f"Estimated Project Cost: {money(res['grand_total'])}")
-    st.caption("VAT uses a simplified percentage assumption. Confirm applicable Nepal tax treatment before issuing a quotation.")
+    st.subheader("General project cost estimator")
+    st.caption("Enter quantities and select editable rates from the Nepal Rates tab.")
+    options=list(st.session_state.rates.keys())
+    with st.form("general_est"):
+        item=st.selectbox("Work item",options)
+        unit=st.selectbox("Unit",["m","m2","m3","kg","ton","No.","LS"])
+        qty=st.number_input("Quantity",0.0,step=0.1)
+        rate=st.number_input("Rate (NPR)",0.0,value=float(st.session_state.rates[item]),step=10.0)
+        submit=st.form_submit_button("Calculate estimate")
+        if submit:
+            st.session_state.setdefault("general_estimates",[])
+            st.session_state.general_estimates.append({"description":item,"unit":unit,"quantity":qty,"rate":rate,"amount":qty*rate})
+    if st.session_state.get("general_estimates"):
+        show_estimate(st.session_state.general_estimates,"general")
 
-# 5 Materials
+# 5 MATERIALS
 with tabs[4]:
-    st.header("Construction Material Calculators")
-    rate_lookup={str(row.get("Material","")):float(row.get("Rate",0)) for row in st.session_state.rates}
-    concrete,brick=st.tabs(["Concrete Calculator","Brickwork Calculator"])
-    with concrete:
-        st.subheader("Concrete Material Calculation")
-        c1,c2=st.columns(2)
-        with c1:
-            length=st.number_input("Length (m)",0.0,value=5.0,key="c_length")
-            width=st.number_input("Width (m)",0.0,value=4.0,key="c_width")
-            depth=st.number_input("Depth (m)",0.0,value=0.15,key="c_depth")
-        with c2:
-            cr=st.number_input("Cement ratio",min_value=0,value=1,key="c_cr")
-            sr=st.number_input("Sand ratio",min_value=0,value=2,key="c_sr")
-            ar=st.number_input("Aggregate ratio",min_value=0,value=4,key="c_ar")
-            dry=st.number_input("Dry volume factor",1.0,value=1.54,key="c_dry")
-        if st.button("Calculate Concrete",key="calc_concrete"):
-            wet=length*width*depth; total=cr+sr+ar
-            if total<=0: st.error("Invalid mix ratio.")
-            else:
-                dv=wet*dry; cb=(dv*cr/total)/0.0347; sv=dv*sr/total; av=dv*ar/total
-                mdf=pd.DataFrame([["Cement",cb,"bag",cb*rate_lookup.get("Cement",0)],
-                    ["Sand",sv,"m3",sv*rate_lookup.get("Sand",0)],["Aggregate",av,"m3",av*rate_lookup.get("Aggregate",0)]],
-                    columns=["Material","Quantity","Unit","Estimated Cost (NPR)"])
-                st.metric("Wet Concrete",f"{wet:.3f} m³"); st.dataframe(mdf,use_container_width=True,hide_index=True)
-                st.metric("Material Cost",money(mdf["Estimated Cost (NPR)"].sum()))
-    with brick:
-        st.subheader("Brickwork Material Calculation")
-        a,b=st.columns(2)
-        with a:
-            wl=st.number_input("Wall length (m)",0.0,value=5.0,key="w_l")
-            wh=st.number_input("Wall height (m)",0.0,value=3.0,key="w_h")
-            wt=st.number_input("Wall thickness (m)",0.0,value=0.23,key="w_t")
-            wastage=st.number_input("Brick wastage (%)",0.0,value=5.0,key="w_w")
-        with b:
-            bl=st.number_input("Brick length (mm)",1.0,value=230.0,key="w_bl")
-            bw=st.number_input("Brick width (mm)",1.0,value=110.0,key="w_bw")
-            bh=st.number_input("Brick height (mm)",1.0,value=75.0,key="w_bh")
-            joint=st.number_input("Mortar joint (mm)",0.0,value=10.0,key="w_j")
-        m1,m2=st.columns(2)
-        mcr = st.number_input("Mortar cement ratio", min_value=0, value=1, key="w_mcr")
-        msr = st.number_input("Mortar sand ratio", min_value=0, value=6, key="w_msr")
-        if st.button("Calculate Brickwork",key="calc_brickwork"):
-            wall=wl*wh*wt; unitvol=((bl+joint)*(bw+joint)*(bh+joint))/1_000_000_000
-            if unitvol<=0 or mcr+msr<=0: st.error("Check dimensions and mortar ratio.")
-            else:
-                bricks=wall/unitvol*(1+wastage/100); solid=bricks*bl*bw*bh/1_000_000_000
-                mortar=max(0,wall-solid)*1.33; cv=mortar*mcr/(mcr+msr); sv=mortar*msr/(mcr+msr); bags=cv/0.0347
-                out=pd.DataFrame([["Bricks",bricks,"piece",bricks*rate_lookup.get("Bricks",0)],
-                    ["Cement",bags,"bag",bags*rate_lookup.get("Cement",0)],["Sand",sv,"m3",sv*rate_lookup.get("Sand",0)]],
-                    columns=["Material","Quantity","Unit","Estimated Cost (NPR)"])
-                st.metric("Wall Volume",f"{wall:.3f} m³"); st.dataframe(out,use_container_width=True,hide_index=True)
-                st.metric("Material Cost",money(out["Estimated Cost (NPR)"].sum()))
-    st.caption("Indicative calculations only. Verify mix design, brick size, joints, wastage and site conditions.")
+    st.subheader("Material quantity calculators")
+    c1,c2=st.columns(2)
+    with c1:
+        st.markdown("#### Concrete volume")
+        L=st.number_input("Length (m)",0.0,step=.1,key="mat_l")
+        W=st.number_input("Width (m)",0.0,step=.1,key="mat_w")
+        D=st.number_input("Depth / height (m)",0.0,step=.1,key="mat_d")
+        waste=st.number_input("Wastage (%)",0.0,20.0,5.0,key="mat_waste")
+        vol=L*W*D
+        st.metric("Concrete incl. wastage",f"{vol*(1+waste/100):,.3f} m³")
+    with c2:
+        st.markdown("#### Brickwork volume")
+        bl=st.number_input("Wall length (m)",0.0,step=.1,key="brick_l")
+        bh=st.number_input("Wall height (m)",0.0,step=.1,key="brick_h")
+        bt=st.number_input("Wall thickness (m)",0.0,step=.01,key="brick_t")
+        opening=st.number_input("Opening deduction (m³)",0.0,key="brick_open")
+        bv=max(0,bl*bh*bt-opening)
+        st.metric("Net brickwork",f"{bv:,.3f} m³")
+    st.markdown('<div class="note">Concrete and masonry material consumption depends on mix design, block/brick size, mortar joints, compaction and wastage. Use approved specifications.</div>',unsafe_allow_html=True)
 
-# 6 Nepal Rates
+# 6 RATES
 with tabs[5]:
-    st.header("Nepal Construction Rate Database")
-    st.warning("Sample rates only; not official government rates. Update using current supplier quotations and local schedules.")
-    rdf=pd.DataFrame(st.session_state.rates)
-    er=st.data_editor(rdf,num_rows="dynamic",use_container_width=True,hide_index=True,key="rates_editor",
-        column_config={"Material":st.column_config.TextColumn("Material"),"Unit":st.column_config.TextColumn("Unit"),
-                       "Rate":st.column_config.NumberColumn("Rate (NPR)",min_value=0.0)})
-    if st.button("Save Rate Database"):
-        er["Rate"]=pd.to_numeric(er["Rate"],errors="coerce").fillna(0)
-        st.session_state.rates=er.to_dict(orient="records"); st.success("Rates saved."); st.rerun()
-    st.download_button("Download Rates CSV",data=er.to_csv(index=False).encode("utf-8"),
-        file_name="CivilAI_Nepal_Rates.csv",mime="text/csv",key="rates_csv")
+    st.subheader("Editable Nepal reference rates")
+    st.warning("Illustrative starter rates only — not official, tender-approved or live market prices.")
+    rdf=pd.DataFrame([{"Work item":k,"Rate (NPR)":v} for k,v in st.session_state.rates.items()])
+    edit=st.data_editor(rdf,use_container_width=True,num_rows="dynamic",key="rates_editor")
+    if st.button("Save rate schedule"):
+        st.session_state.rates={str(r["Work item"]):n(r["Rate (NPR)"]) for _,r in edit.iterrows() if str(r["Work item"]).strip()}
+        st.success("Rates saved for this session.")
 
-# 7 PDF Reports
+# 7 REPORTS
 with tabs[6]:
-    st.header("Professional PDF Reports")
-    res=project_costs(project); st.metric("Project Estimate",money(res["grand_total"]))
-    st.write("Estimate report includes project information, BOQ and cost summary.")
-    try:
-        pdf=make_estimate_pdf(project)
-        st.download_button("Download Estimate PDF",data=pdf,file_name="CivilAI_Nepal_Estimate.pdf",
-                           mime="application/pdf",key="estimate_pdf_download")
-    except Exception as e: st.error(f"PDF error: {e}")
-    st.download_button("Download BOQ CSV",data=res["boq"].to_csv(index=False).encode("utf-8"),
-        file_name="CivilAI_Nepal_BOQ.csv",mime="text/csv",key="boq_csv_pdf_tab")
+    st.subheader("Reports and data backup")
+    if st.session_state.boq:
+        rows=[]
+        for r in st.session_state.boq:
+            q=n(r.get("quantity")); rate=n(r.get("rate"))
+            rows.append({**r,"amount":q*rate})
+        st.download_button("📄 Download BOQ PDF",pdf_bytes("Project BOQ",rows),file_name="civilai_boq_report.pdf",mime="application/pdf",key="report_boq_pdf")
+        df_download(pd.DataFrame(rows),"project_boq_report.csv")
+    backup={k:st.session_state.get(k) for k in ["projects","boq","expenses","schedule","rates","company"]}
+    st.download_button("🗂️ Download complete JSON backup",json.dumps(backup,indent=2,default=str).encode(),file_name="civilai_nepal_backup.json",mime="application/json",key="backup_json")
+    uploaded=st.file_uploader("Restore a CivilAI JSON backup",type=["json"])
+    if uploaded and st.button("Restore backup"):
+        try:
+            data=json.load(uploaded)
+            for key in backup:
+                if key in data: st.session_state[key]=data[key]
+            st.success("Backup restored. Please review all data.")
+            st.rerun()
+        except Exception as e: st.error(f"Could not restore: {e}")
 
-# 8 Quotation
+# 8 QUOTATION
 with tabs[7]:
-    st.header("Client Quotation Generator")
-    co=st.session_state.company
-    qno=f'{co.get("quotation_prefix","CAN")}-{int(co.get("quotation_number",1)):04d}'
-    st.write("**Quotation Number:**",qno); st.write("**Client:**",project.get("client",""))
-    st.metric("Quotation Amount",money(project_costs(project)["grand_total"]))
-    st.text_area("Terms and Conditions",key="quotation_terms",height=170)
-    if st.button("Generate Quotation PDF",key="generate_quotation"):
-        try:
-            qpdf=make_quotation_pdf(project,st.session_state.quotation_terms,qno)
-            st.session_state["generated_quotation_pdf"]=qpdf
-            st.session_state["generated_quotation_name"]=qno
-            st.session_state.company["quotation_number"]=int(co.get("quotation_number",1))+1
-            st.success(f"Quotation {qno} generated. Use the download button below.")
-        except Exception as e: st.error(f"Quotation generation error: {e}")
-    if st.session_state.get("generated_quotation_pdf"):
-        st.download_button("Download Client Quotation PDF",data=st.session_state.generated_quotation_pdf,
-            file_name=f'{st.session_state.get("generated_quotation_name","quotation")}.pdf',
-            mime="application/pdf",key="quotation_pdf_download")
+    st.subheader("Quotation builder")
+    qclient=st.text_input("Quotation to / client",key="q_client")
+    qref=st.text_input("Quotation reference",value=f"CAN-{date.today():%Y%m%d}",key="q_ref")
+    if st.session_state.boq:
+        qdf=pd.DataFrame(st.session_state.boq).copy()
+        qdf["amount"]=qdf["quantity"].apply(n)*qdf["rate"].apply(n)
+        st.dataframe(qdf,use_container_width=True,hide_index=True)
+        st.metric("Quotation subtotal",money(qdf.amount.sum()))
+        rows=qdf.to_dict("records")
+        st.download_button("Download quotation PDF",pdf_bytes(f"Quotation {qref} — {qclient}",rows,"Subject to final scope, specifications and agreed terms."),file_name="civilai_quotation.pdf",mime="application/pdf",key="quotation_pdf")
+    else: st.info("Add items in the BOQ tab to prepare a quotation.")
 
-# 9 Drawing Takeoff
+# 9 DRAWING TAKEOFF
 with tabs[8]:
-    st.header("Drawing and Quantity Takeoff")
-    st.write("Upload a PDF drawing to extract selectable text where available.")
+    st.subheader("Drawing quantity takeoff")
+    st.caption("PDF text extraction is provided as a reference. Dimensions must be checked manually against the drawing scale and revision.")
     drawing=st.file_uploader("Upload drawing PDF",type=["pdf"],key="drawing_pdf")
-    if drawing is not None and st.button("Extract PDF Text",key="extract_drawing_text"):
+    if drawing:
         try:
-            reader=PdfReader(drawing); pages=[]
-            for i,page in enumerate(reader.pages): pages.append(f"PAGE {i+1}\n{page.extract_text() or ''}")
-            extracted="\n\n".join(pages)
-            if extracted.strip():
-                st.text_area("Extracted PDF Text",extracted,height=300,key="extracted_drawing_text")
-                st.download_button("Download Extracted Text",data=extracted,file_name="drawing_extracted_text.txt",
-                                   mime="text/plain",key="drawing_text_download")
-            else: st.warning("No selectable text found. This may be a scanned drawing; enter measurements manually.")
-        except Exception as e: st.error(f"Could not read PDF: {e}")
-    st.divider(); st.subheader("Manual Quantity Takeoff Worksheet")
-    takeoff_cols=["Drawing Reference","Description","Unit","Calculation Method","Length","Width","Height / Depth","Manual Quantity","Quantity"]
-    saved=project.get("takeoff",[])
-    tdf=pd.DataFrame(saved)
-    if tdf.empty:
-        tdf=pd.DataFrame([{"Drawing Reference":"","Description":"","Unit":"m3","Calculation Method":"Volume",
-            "Length":0.0,"Width":0.0,"Height / Depth":0.0,"Manual Quantity":0.0,"Quantity":0.0}])
-    for col in takeoff_cols:
-        if col not in tdf.columns: tdf[col] = "" if col in ["Drawing Reference","Description","Unit","Calculation Method"] else 0.0
-    tdf=tdf[takeoff_cols]
-    et=st.data_editor(tdf,num_rows="dynamic",use_container_width=True,hide_index=True,key=f"takeoff_editor_{active_id}",
-        column_config={"Calculation Method":st.column_config.SelectboxColumn(options=["Volume","Area","Length","Manual"]),
-            "Quantity":st.column_config.NumberColumn("Calculated Quantity",disabled=True)})
-    if st.button("Calculate and Save Takeoff",key="save_takeoff"):
-        for col in ["Length","Width","Height / Depth","Manual Quantity"]:
-            et[col]=pd.to_numeric(et[col],errors="coerce").fillna(0)
-        def calc_takeoff(row):
-            method=row["Calculation Method"]
-            if method=="Volume": return row["Length"]*row["Width"]*row["Height / Depth"]
-            if method=="Area": return row["Length"]*row["Width"]
-            if method=="Length": return row["Length"]
-            return row["Manual Quantity"]
-        et["Quantity"]=et.apply(calc_takeoff,axis=1)
-        project["takeoff"]=et.to_dict(orient="records"); st.success("Takeoff saved."); st.rerun()
-    st.info("PDF text extraction does not measure drawing geometry. Verify scale, units, revisions and measurements manually.")
+            from pypdf import PdfReader
+            reader=PdfReader(drawing)
+            text_out="\n".join((p.extract_text() or "") for p in reader.pages)
+            st.write(f"Pages: {len(reader.pages)}")
+            st.text_area("Extracted text (if available)",text_out,height=180)
+        except Exception as e: st.error(f"PDF reading issue: {e}")
+    with st.form("takeoff_form"):
+        td=st.text_input("Takeoff description")
+        tu=st.selectbox("Unit",["m","m2","m3","No.","kg"])
+        tl=st.number_input("Length (m)",0.0,key="to_l")
+        tw=st.number_input("Width (m)",0.0,key="to_w")
+        th=st.number_input("Height/depth (m)",0.0,key="to_h")
+        tq=st.number_input("Manual quantity override (0 = calculate)",0.0,key="to_q")
+        if st.form_submit_button("Add takeoff to BOQ"):
+            calc=tq if tq>0 else (tl if tu=="m" else tl*tw if tu=="m2" else tl*tw*th if tu=="m3" else 0)
+            if td.strip() and calc>0: add_boq_row(td,tu,calc,0,"Drawing takeoff")
+            else: st.warning("Enter a description and a positive quantity/dimension.")
 
-# 10 Schedule
+# 10 SCHEDULE
 with tabs[9]:
-    st.header("Construction Project Schedule")
-    sched=clean_activities(project.get("activities",DEFAULT_ACTIVITIES))
-    es=st.data_editor(sched,num_rows="dynamic",use_container_width=True,hide_index=True,key=f"schedule_editor_{active_id}",
-        column_config={"Activity":st.column_config.TextColumn("Activity"),
-            "Start Date":st.column_config.TextColumn("Start Date YYYY-MM-DD"),
-            "Duration (days)":st.column_config.NumberColumn("Duration (days)",min_value=0,step=1),
-            "Progress (%)":st.column_config.NumberColumn("Progress (%)",min_value=0,max_value=100,step=5)})
-    es=clean_activities(es)
-    if st.button("Save Project Schedule",key="save_schedule"):
-        project["activities"]=es.to_dict(orient="records"); st.success("Schedule saved."); st.rerun()
-    if not es.empty:
-        st.metric("Average Activity Progress",f'{float(es["Progress (%)"].mean()):.1f}%')
-        st.bar_chart(es.set_index("Activity")[["Progress (%)"]])
-        sout=es.copy()
-        sout["End Date"]=sout.apply(lambda r:(safe_date(r["Start Date"])+timedelta(days=max(0,int(r["Duration (days)"]))-1)).isoformat(),axis=1)
-        st.dataframe(sout,use_container_width=True,hide_index=True)
-        st.download_button("Download Schedule CSV",data=sout.to_csv(index=False).encode("utf-8"),
-            file_name="CivilAI_Project_Schedule.csv",mime="text/csv",key="schedule_csv")
+    st.subheader("Project activity schedule")
+    with st.form("schedule_form"):
+        task=st.text_input("Activity")
+        responsible=st.text_input("Responsible person")
+        sd=st.date_input("Start",date.today(),key="sched_start")
+        ed=st.date_input("Finish",date.today()+timedelta(days=7),key="sched_end")
+        status=st.selectbox("Status",["Not started","In progress","Completed","Delayed"])
+        if st.form_submit_button("Add activity"):
+            if task.strip(): st.session_state.schedule.append({"activity":task,"responsible":responsible,"start":str(sd),"finish":str(ed),"status":status})
+    if st.session_state.schedule: st.dataframe(pd.DataFrame(st.session_state.schedule),use_container_width=True,hide_index=True)
 
-# 11 Expenses
+# 11 EXPENSES
 with tabs[10]:
-    st.header("Project Expense and Payment Tracking")
-    edf=clean_expenses(project.get("expenses",[]))
-    ee=st.data_editor(edf,num_rows="dynamic",use_container_width=True,hide_index=True,key=f"expenses_editor_{active_id}",
-        column_config={"Date":st.column_config.TextColumn("Date YYYY-MM-DD"),
-            "Category":st.column_config.SelectboxColumn("Category",options=["Material","Labour","Equipment","Transport","Other"]),
-            "Description":st.column_config.TextColumn("Description"),
-            "Quantity":st.column_config.NumberColumn("Quantity",min_value=0.0),
-            "Unit":st.column_config.TextColumn("Unit"),"Rate (NPR)":st.column_config.NumberColumn("Rate (NPR)",min_value=0.0),
-            "Amount (NPR)":st.column_config.NumberColumn("Amount (NPR)",disabled=True),
-            "Paid To":st.column_config.TextColumn("Paid To / Supplier")})
-    ee=clean_expenses(ee); total=float(ee["Amount (NPR)"].sum()); budget=project_costs(project)["grand_total"]
-    e1,e2,e3=st.columns(3); e1.metric("Total Expenses",money(total)); e2.metric("Estimated Budget",money(budget)); e3.metric("Budget Remaining",money(budget-total))
-    if st.button("Save Expenses",key="save_expenses"):
-        project["expenses"]=ee.to_dict(orient="records"); st.success("Expenses saved."); st.rerun()
-    st.download_button("Download Expense Report CSV",data=ee.to_csv(index=False).encode("utf-8"),
-        file_name="CivilAI_Project_Expenses.csv",mime="text/csv",key="expenses_csv")
-    if not ee.empty:
-        cat=ee.groupby("Category")["Amount (NPR)"].sum().reset_index()
-        st.subheader("Expense Category Summary"); st.bar_chart(cat.set_index("Category"))
+    st.subheader("Expense tracking")
+    with st.form("expense_form"):
+        edate=st.date_input("Expense date",date.today())
+        category=st.selectbox("Category",["Materials","Labour","Equipment","Transport","Fuel","Subcontract","Other"])
+        detail=st.text_input("Description")
+        amount=st.number_input("Amount (NPR)",0.0,step=100.0)
+        if st.form_submit_button("Record expense"):
+            if amount>0: st.session_state.expenses.append({"date":str(edate),"category":category,"description":detail,"amount":amount})
+    if st.session_state.expenses:
+        edf=pd.DataFrame(st.session_state.expenses)
+        st.dataframe(edf,use_container_width=True,hide_index=True)
+        st.metric("Total expenses",money(edf.amount.sum()))
+        df_download(edf,"civilai_expenses.csv")
 
-# 12 Company Settings
+# 12 COMPANY
 with tabs[11]:
-    st.header("Company Profile and Branding")
+    st.subheader("Company profile and branding")
     co=st.session_state.company
-    with st.form("company_settings_form"):
-        company_name=st.text_input("Company / Consultancy Name",value=co.get("name",""))
-        company_address=st.text_area("Company Address",value=co.get("address",""))
-        phone=st.text_input("Phone Number",value=co.get("phone",""))
-        email=st.text_input("Email Address",value=co.get("email",""))
-        pan=st.text_input("PAN / VAT Number",value=co.get("pan",""))
-        registration=st.text_input("Company Registration Number",value=co.get("registration",""))
-        engineer_name=st.text_input("Responsible Engineer",value=co.get("engineer",""))
-        prefix=st.text_input("Quotation Number Prefix",value=co.get("quotation_prefix","CAN"))
-        qnumber=st.number_input("Next Quotation Number",min_value=1,value=int(co.get("quotation_number",1)),step=1)
-        save_co=st.form_submit_button("Save Company Profile")
-        if save_co:
-            st.session_state.company={"name":company_name,"address":company_address,"phone":phone,"email":email,
-                "pan":pan,"registration":registration,"engineer":engineer_name,"quotation_prefix":prefix or "CAN",
-                "quotation_number":int(qnumber)}
-            st.success("Company profile saved."); st.rerun()
-    st.divider(); st.subheader("Company Logo")
-    logo=st.file_uploader("Upload company logo (PNG or JPG)",type=["png","jpg","jpeg"],key="company_logo_upload")
-    if logo is not None:
-        st.session_state.company_logo=logo.getvalue(); st.image(st.session_state.company_logo,width=180)
-        st.success("Logo loaded for this session.")
-    elif st.session_state.company_logo: st.image(st.session_state.company_logo,width=180)
-    st.caption("Company settings and logo are held in the current app session. Download backups regularly.")
+    co["name"]=st.text_input("Company name",co.get("name",""))
+    co["address"]=st.text_area("Address",co.get("address",""))
+    c1,c2=st.columns(2)
+    co["phone"]=c1.text_input("Phone",co.get("phone",""))
+    co["email"]=c2.text_input("Email",co.get("email",""))
+    co["vat"]=st.text_input("PAN / VAT number",co.get("vat",""))
+    logo=st.file_uploader("Company logo (PNG/JPG)",type=["png","jpg","jpeg"])
+    if logo: st.image(logo,width=150)
+    st.info("Company settings and uploaded logo are held in the current app session. Download JSON backups regularly.")
 
-# 13 RCC Engineering
+# 13 RCC SCREENING
 with tabs[12]:
-    st.header("Preliminary RCC Engineering Calculators")
-    st.warning("Educational/preliminary tools only. These are NOT complete code-compliant structural designs. Have a qualified structural engineer verify loads, combinations, detailing, durability, seismic requirements and applicable Nepal/project design standards before construction.")
-    subtabs=st.tabs(["Beam Analysis","Column Axial Check","One-way Slab Strip"])
-    with subtabs[0]:
-        st.subheader("Simply Supported Beam — UDL and Midspan Point Load")
-        st.caption("Elastic analysis for a simply supported beam. Positive sagging moment; supports assumed ideal.")
-        L=st.number_input("Beam span L (m)",min_value=0.1,value=5.0,step=0.1,key="rcc_beam_L")
-        w=st.number_input("Factored or service UDL w (kN/m)",min_value=0.0,value=10.0,step=0.5,key="rcc_beam_w")
-        P=st.number_input("Point load at midspan P (kN)",min_value=0.0,value=0.0,step=1.0,key="rcc_beam_P")
-        if st.button("Calculate Beam Actions",key="rcc_beam_calc"):
-            Vmax=w*L/2+P/2
-            Mmax=w*L**2/8+P*L/4
-            st.session_state["rcc_beam_result"]={"Vmax":Vmax,"Mmax":Mmax,"L":L,"w":w,"P":P}
-        if st.session_state.get("rcc_beam_result"):
-            rr=st.session_state["rcc_beam_result"]
-            a,b=st.columns(2); a.metric("Maximum support shear",f'{rr["Vmax"]:.2f} kN'); b.metric("Maximum midspan moment",f'{rr["Mmax"]:.2f} kN·m')
-            st.write(f'Assumed loading: L = {rr["L"]:.2f} m, UDL = {rr["w"]:.2f} kN/m, midspan point load = {rr["P"]:.2f} kN.')
-            st.caption("This calculates actions only; it does not design reinforcement, check deflection, shear capacity, anchorage or seismic detailing.")
-    with subtabs[1]:
-        st.subheader("Short Column — Average Axial Stress Screening")
-        N=st.number_input("Axial load N (kN)",min_value=0.0,value=500.0,step=10.0,key="rcc_col_N")
-        bcol=st.number_input("Column width b (mm)",min_value=1.0,value=300.0,step=10.0,key="rcc_col_b")
-        hcol=st.number_input("Column depth h (mm)",min_value=1.0,value=300.0,step=10.0,key="rcc_col_h")
-        if st.button("Check Average Axial Stress",key="rcc_col_calc"):
-            area=bcol*hcol
-            stress=N*1000/area
-            st.session_state["rcc_col_result"]={"area":area,"stress":stress,"N":N}
-        if st.session_state.get("rcc_col_result"):
-            rr=st.session_state["rcc_col_result"]
-            st.metric("Gross concrete area",f'{rr["area"]:,.0f} mm²')
-            st.metric("Average axial stress",f'{rr["stress"]:.2f} N/mm² (MPa)')
-            st.caption("Not a column capacity design. No moment interaction, slenderness, reinforcement, confinement, second-order effects, load combinations or seismic checks are included.")
-    with subtabs[2]:
-        st.subheader("One-way Slab Strip — Simply Supported UDL")
-        span=st.number_input("Effective span (m)",min_value=0.1,value=3.5,step=0.1,key="rcc_slab_span")
-        width_strip=st.number_input("Strip width (m)",min_value=0.1,value=1.0,step=0.1,key="rcc_slab_width")
-        dead=st.number_input("Dead load (kN/m²)",min_value=0.0,value=4.0,step=0.1,key="rcc_slab_dead")
-        live=st.number_input("Live load (kN/m²)",min_value=0.0,value=2.0,step=0.1,key="rcc_slab_live")
-        if st.button("Calculate Slab Strip Actions",key="rcc_slab_calc"):
-            line_load=(dead+live)*width_strip
-            shear=line_load*span/2
-            moment=line_load*span**2/8
-            st.session_state["rcc_slab_result"]={"line":line_load,"shear":shear,"moment":moment}
-        if st.session_state.get("rcc_slab_result"):
-            rr=st.session_state["rcc_slab_result"]
-            a,b=st.columns(2); a.metric("Maximum shear",f'{rr["shear"]:.2f} kN'); b.metric("Maximum moment",f'{rr["moment"]:.2f} kN·m')
-            st.write(f'Equivalent line load on strip: {rr["line"]:.2f} kN/m.')
-            st.caption("This is a one-way simply supported strip action calculation only. It does not design slab thickness, reinforcement, deflection, punching shear or two-way behavior.")
+    st.subheader("RCC preliminary action / stress screening")
+    st.markdown('<div class="note">This is not structural design. No reinforcement design, seismic detailing, deflection, shear-capacity, anchorage, slenderness or code-compliance checks are performed.</div>',unsafe_allow_html=True)
+    mode=st.selectbox("Member",["Simply supported beam — UDL","Simply supported beam — midspan point load","Column — gross axial stress","One-way slab strip — UDL"])
+    if mode.startswith("Simply supported"):
+        span=st.number_input("Span (m)",0.1,100.0,4.0,key="rcc_span")
+        if "UDL" in mode:
+            load=st.number_input("Factored/service line load (kN/m)",0.0,step=1.0,key="rcc_udl")
+            V=load*span/2; M=load*span**2/8
+        else:
+            load=st.number_input("Point load at midspan (kN)",0.0,step=1.0,key="rcc_point")
+            V=load/2; M=load*span/4
+        x,y=st.columns(2); x.metric("Maximum support shear",f"{V:,.2f} kN"); y.metric("Maximum moment",f"{M:,.2f} kN·m")
+    elif mode=="Column — gross axial stress":
+        P=st.number_input("Axial load (kN)",0.0,key="col_p")
+        bx=st.number_input("Column width (mm)",1.0,value=300.0,key="col_b")
+        by=st.number_input("Column depth (mm)",1.0,value=300.0,key="col_d")
+        st.metric("Gross average axial stress",f"{P*1000/(bx*by):,.3f} N/mm²")
+    else:
+        span=st.number_input("Slab span (m)",0.1,30.0,3.5,key="slab_span")
+        width=st.number_input("Strip width (m)",0.1,5.0,1.0,key="slab_width")
+        load=st.number_input("Area load (kN/m²)",0.0,key="slab_load")
+        w=load*width
+        st.metric("Maximum moment",f"{w*span**2/8:,.2f} kN·m")
+        st.metric("Maximum shear",f"{w*span/2:,.2f} kN")
 
-st.divider()
-st.markdown("""<center><b>CivilAI Nepal - Advanced Construction Management Edition</b><br>Built for Nepal 🇳🇵<br>BOQ • Cost Estimation • Project Management • Quantity Takeoff • Preliminary RCC Tools</center>""",unsafe_allow_html=True)
-st.caption("Engineering disclaimer: Indicative calculations and project records only. This app does not replace approved drawings, applicable design standards, professional engineering judgement, verified site measurements or official rate analysis.")
+# 14 ROAD / HIGHWAY
+with tabs[13]:
+    st.subheader("🛣️ Road and highway quantity estimator")
+    st.markdown("Calculate common preliminary quantities for earthworks, pavement layers, drains, gabions and culverts.")
+    road_mode=st.selectbox("Road work module",["Earthwork — average end area","Pavement layers","Side drain — trapezoidal section","Gabion protection","Pipe culvert"])
+    road_rows=[]
+    if road_mode=="Earthwork — average end area":
+        st.markdown("#### Cut / fill volume")
+        c1,c2,c3=st.columns(3)
+        chain=c1.number_input("Section interval (m)",0.0,step=1.0,key="re_int")
+        a1=c2.number_input("Area at section 1 (m²)",0.0,key="re_a1")
+        a2=c3.number_input("Area at section 2 (m²)",0.0,key="re_a2")
+        vol=chain*(a1+a2)/2
+        st.metric("Average end-area volume",f"{vol:,.3f} m³")
+        kind=st.selectbox("Work type",["Earth excavation","Filling and compaction"])
+        rate=st.number_input("Rate (NPR/m³)",0.0,value=float(st.session_state.rates.get(kind,0)),key="re_rate")
+        road_rows=[{"description":kind,"unit":"m³","quantity":vol,"rate":rate,"amount":vol*rate}]
+        st.caption("For long routes, calculate each consecutive pair of cross-sections and sum the volumes. Apply prismoidal correction where required.")
+    elif road_mode=="Pavement layers":
+        length=st.number_input("Road length (m)",0.0,step=10.0,key="rp_len")
+        width=st.number_input("Carriageway width (m)",0.0,step=.5,key="rp_wid")
+        layer=st.selectbox("Layer",["Granular sub-base","Base course","Bituminous layer","PCC pavement"])
+        thick=st.number_input("Compacted thickness (mm)",0.0,step=10.0,key="rp_th")
+        area=length*width
+        quantity=area*thick/1000 if layer!="Bituminous layer" else area
+        unit="m³" if layer!="Bituminous layer" else "m²"
+        default_rate=st.session_state.rates.get("Sub-base (per m3)" if layer=="Granular sub-base" else "Base course (per m3)" if layer=="Base course" else "Bituminous works (per m2)" if layer=="Bituminous layer" else "PCC (per m3)",0)
+        rate=st.number_input(f"Rate (NPR/{unit})",0.0,value=float(default_rate),key="rp_rate")
+        st.metric("Layer quantity",f"{quantity:,.3f} {unit}")
+        road_rows=[{"description":layer,"unit":unit,"quantity":quantity,"rate":rate,"amount":quantity*rate}]
+    elif road_mode=="Side drain — trapezoidal section":
+        length=st.number_input("Drain length (m)",0.0,key="rd_len")
+        bottom=st.number_input("Bottom width (m)",0.0,key="rd_b")
+        depth=st.number_input("Depth (m)",0.0,key="rd_d")
+        side=st.number_input("Horizontal side slope (H:1V)",0.0,key="rd_s")
+        thickness=st.number_input("Concrete/masonry thickness (m)",0.0,key="rd_t")
+        section=depth*(bottom+side*depth)
+        excavation=section*length
+        wetted=(bottom+2*(depth*(1+side**2)**0.5))*length
+        st.metric("Excavation volume (approx.)",f"{excavation:,.3f} m³")
+        st.metric("Approx. internal lining area",f"{wetted:,.3f} m²")
+        rate=st.number_input("Excavation rate (NPR/m³)",0.0,value=float(st.session_state.rates.get("Earth excavation",450)),key="rd_rate")
+        road_rows=[{"description":"Drain excavation","unit":"m³","quantity":excavation,"rate":rate,"amount":excavation*rate}]
+        if thickness>0:
+            lining= wetted*thickness
+            st.metric("Approx. lining concrete volume",f"{lining:,.3f} m³")
+            lr=st.number_input("Lining rate (NPR/m³)",0.0,value=float(st.session_state.rates.get("Drain concrete (per m3)",15500)),key="rd_lrate")
+            road_rows.append({"description":"Drain lining","unit":"m³","quantity":lining,"rate":lr,"amount":lining*lr})
+    elif road_mode=="Gabion protection":
+        length=st.number_input("Gabion length (m)",0.0,key="rg_l")
+        height=st.number_input("Gabion height (m)",0.0,key="rg_h")
+        thickness=st.number_input("Gabion thickness (m)",0.0,key="rg_t")
+        q=length*height*thickness
+        rate=st.number_input("Gabion rate (NPR/m³)",0.0,value=float(st.session_state.rates.get("Gabion (per m3)",8500)),key="rg_rate")
+        st.metric("Gabion volume",f"{q:,.3f} m³")
+        road_rows=[{"description":"Gabion protection","unit":"m³","quantity":q,"rate":rate,"amount":q*rate}]
+    else:
+        count=st.number_input("Number of pipes",0,step=1,key="rc_n")
+        length=st.number_input("Length per pipe (m)",0.0,key="rc_l")
+        dia=st.number_input("Pipe diameter (mm)",0.0,key="rc_d")
+        total_len=count*length
+        rate=st.number_input("Supply and installation rate (NPR/m)",0.0,value=float(st.session_state.rates.get("Pipe culvert (per m)",6500)),key="rc_rate")
+        st.metric("Total pipe length",f"{total_len:,.2f} m")
+        st.caption(f"Nominal diameter entered: {dia:,.0f} mm. Bedding, headwalls, excavation and backfill should be measured separately.")
+        road_rows=[{"description":f"Pipe culvert Ø{dia:g} mm","unit":"m","quantity":total_len,"rate":rate,"amount":total_len*rate}]
+    if road_rows:
+        show_estimate(road_rows,"road")
+        if st.button("➕ Add road quantities to main BOQ"):
+            for r in road_rows: add_boq_row(r["description"],r["unit"],r["quantity"],r["rate"],"Road estimator")
+            st.success("Road items added to BOQ.")
+
+# 15 BRIDGE
+with tabs[14]:
+    st.subheader("🌉 Bridge quantity and cost estimator")
+    st.markdown("Prepare a preliminary quantity schedule for bridge components. Enter dimensions from approved drawings.")
+    bridge_mode=st.selectbox("Bridge component",["Deck slab","Rectangular girder / beam","Abutment or pier wall","Pile foundation","Wing wall","Manual component quantity"])
+    bridge_rows=[]
+    if bridge_mode=="Deck slab":
+        span=st.number_input("Deck length / span (m)",0.0,key="bd_l")
+        width=st.number_input("Deck width (m)",0.0,key="bd_w")
+        thick=st.number_input("Slab thickness (mm)",0.0,key="bd_t")
+        count=st.number_input("Number of deck slabs",1,step=1,key="bd_n")
+        q=span*width*thick/1000*count
+        rate=st.number_input("RCC rate (NPR/m³)",0.0,value=float(st.session_state.rates.get("RCC (per m3)",16500)),key="bd_rate")
+        st.metric("Deck slab concrete",f"{q:,.3f} m³")
+        bridge_rows=[{"description":"Bridge deck slab RCC","unit":"m³","quantity":q,"rate":rate,"amount":q*rate}]
+    elif bridge_mode=="Rectangular girder / beam":
+        length=st.number_input("Girder length (m)",0.0,key="bg_l")
+        b=st.number_input("Girder width (m)",0.0,key="bg_b")
+        h=st.number_input("Girder depth (m)",0.0,key="bg_h")
+        count=st.number_input("Number of girders",1,step=1,key="bg_n")
+        q=length*b*h*count
+        rate=st.number_input("RCC rate (NPR/m³)",0.0,value=float(st.session_state.rates.get("RCC (per m3)",16500)),key="bg_rate")
+        st.metric("Girder concrete",f"{q:,.3f} m³")
+        bridge_rows=[{"description":"Bridge girder RCC","unit":"m³","quantity":q,"rate":rate,"amount":q*rate}]
+    elif bridge_mode in ["Abutment or pier wall","Wing wall"]:
+        length=st.number_input("Wall length (m)",0.0,key="bw_l")
+        height=st.number_input("Wall height (m)",0.0,key="bw_h")
+        thickness=st.number_input("Average wall thickness (m)",0.0,key="bw_t")
+        count=st.number_input("Number of walls",1,step=1,key="bw_n")
+        q=length*height*thickness*count
+        rate=st.number_input("Concrete / masonry rate (NPR/m³)",0.0,value=float(st.session_state.rates.get("RCC (per m3)",16500)),key="bw_rate")
+        st.metric("Wall volume",f"{q:,.3f} m³")
+        bridge_rows=[{"description":bridge_mode,"unit":"m³","quantity":q,"rate":rate,"amount":q*rate}]
+    elif bridge_mode=="Pile foundation":
+        count=st.number_input("Number of piles",0,step=1,key="bp_n")
+        dia=st.number_input("Pile diameter (mm)",0.0,key="bp_d")
+        length=st.number_input("Pile length (m)",0.0,key="bp_l")
+        q=count*3.141592653589793*(dia/2000)**2*length
+        rate=st.number_input("Pile concrete rate (NPR/m³)",0.0,value=float(st.session_state.rates.get("RCC (per m3)",16500)),key="bp_rate")
+        st.metric("Pile concrete volume",f"{q:,.3f} m³")
+        bridge_rows=[{"description":f"Bored pile Ø{dia:g} mm","unit":"m³","quantity":q,"rate":rate,"amount":q*rate}]
+        st.caption("Does not calculate reinforcement cage, drilling spoil, casing, bentonite, testing or pile capacity.")
+    else:
+        desc=st.text_input("Component description",key="bm_desc")
+        unit=st.selectbox("Unit",["m","m²","m³","kg","No.","LS"],key="bm_unit")
+        q=st.number_input("Quantity",0.0,key="bm_q")
+        rate=st.number_input("Rate (NPR/unit)",0.0,key="bm_rate")
+        bridge_rows=[{"description":desc or "Bridge component","unit":unit,"quantity":q,"rate":rate,"amount":q*rate}]
+    if bridge_rows:
+        show_estimate(bridge_rows,"bridge")
+        if st.button("➕ Add bridge quantities to main BOQ"):
+            for r in bridge_rows: add_boq_row(r["description"],r["unit"],r["quantity"],r["rate"],"Bridge estimator")
+            st.success("Bridge items added to BOQ.")
+    st.markdown('<div class="note">Bridge estimation does not verify structural capacity, seismic performance, hydraulics, scour, bearings, expansion joints, fatigue, foundations or code compliance. A qualified bridge engineer must design and verify these elements.</div>',unsafe_allow_html=True)
+
+st.markdown("---")
+st.caption("© CivilAI Nepal • Preliminary estimating software • Always verify quantities, rates, specifications and engineering design before tender or construction.")
