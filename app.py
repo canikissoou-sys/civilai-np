@@ -66,6 +66,125 @@ div[data-testid="stMetric"] [data-testid="stMetricValue"] {{color:{metric_value}
 [data-testid="stExpander"] {{background:{panel_bg};border:1px solid {border_color};border-radius:10px;}}
 [data-testid="stDataFrame"],[data-testid="stTable"] {{background:{table_bg};color:{text_color};border:1px solid {border_color};border-radius:8px;}}
 hr {{border-color:{border_color};}}
+
+/* Premium CivilAI visual layer */
+html, body, [class*="css"] {{
+  font-family: Inter, "Segoe UI", Roboto, Arial, sans-serif;
+}}
+.block-container {{
+  max-width: 1500px;
+  padding-top: 1.5rem;
+  padding-bottom: 3rem;
+}}
+.hero {{
+  position: relative;
+  overflow: hidden;
+  padding: 30px 32px;
+  border: 1px solid rgba(255,255,255,.16);
+  box-shadow: 0 12px 30px rgba(10,35,60,.18);
+}}
+.hero:after {{
+  content: "🏗️";
+  position: absolute;
+  right: 34px;
+  top: 8px;
+  font-size: 76px;
+  opacity: .14;
+  transform: rotate(-9deg);
+}}
+.hero h1 {{ letter-spacing: -.6px; font-weight: 800; }}
+.hero p {{ font-size: 14px; letter-spacing: .2px; }}
+.section {{
+  font-size: 1.16rem;
+  font-weight: 750;
+  letter-spacing: -.2px;
+  padding: 0 0 9px 2px;
+  margin: 1.4rem 0 .9rem;
+}}
+.kpi {{
+  min-height: 104px;
+  transition: transform .18s ease, box-shadow .18s ease;
+}}
+.kpi:hover {{
+  transform: translateY(-2px);
+  box-shadow: 0 9px 22px rgba(10,35,60,.14);
+}}
+.kpi small {{
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: .8px;
+  font-weight: 700;
+}}
+.kpi strong {{ font-size: clamp(20px, 2vw, 27px); }}
+[data-testid="stSidebar"] {{
+  border-right: 1px solid rgba(255,255,255,.12);
+}}
+[data-testid="stSidebar"] [data-testid="stRadio"] > div {{
+  gap: 5px;
+}}
+[data-testid="stSidebar"] [data-testid="stRadio"] label {{
+  padding: 7px 9px;
+  border-radius: 8px;
+  transition: background .15s ease;
+}}
+[data-testid="stSidebar"] [data-testid="stRadio"] label:hover {{
+  background: rgba(255,255,255,.13);
+}}
+.stButton > button, [data-testid="stFormSubmitButton"] button,
+[data-testid="stDownloadButton"] button {{
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: 10px;
+  box-shadow: 0 3px 9px rgba(23,105,170,.16);
+  transition: transform .15s ease, filter .15s ease, box-shadow .15s ease;
+}}
+.stButton > button:hover, [data-testid="stFormSubmitButton"] button:hover,
+[data-testid="stDownloadButton"] button:hover {{
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 15px rgba(23,105,170,.22);
+}}
+[data-testid="stForm"], [data-testid="stVerticalBlockBorderWrapper"] {{
+  border-radius: 13px;
+}}
+[data-testid="stMetric"] {{
+  box-shadow: 0 3px 12px rgba(0,0,0,.07);
+}}
+[data-testid="stTabs"] [data-baseweb="tab-list"] {{
+  gap: 7px;
+}}
+[data-testid="stTabs"] [data-baseweb="tab"] {{
+  border-radius: 9px 9px 0 0;
+  padding: 9px 14px;
+  font-weight: 650;
+}}
+[data-testid="stExpander"] summary {{
+  font-weight: 650;
+}}
+[data-testid="stDataFrame"], [data-testid="stTable"] {{
+  overflow: hidden;
+}}
+[data-testid="stDataFrame"] [role="grid"],
+[data-testid="stDataFrame"] canvas {{
+  border-radius: 8px;
+}}
+input, textarea {{
+  border-radius: 8px !important;
+}}
+[data-baseweb="select"] > div {{
+  border-radius: 8px !important;
+}}
+[data-testid="stAlert"] {{
+  border-radius: 10px;
+}}
+a {{ text-decoration-thickness: 1px; text-underline-offset: 3px; }}
+@media (max-width: 700px) {{
+  .block-container {{ padding: 1rem .8rem 2rem; }}
+  .hero {{ padding: 22px 18px; }}
+  .hero h1 {{ font-size: 24px; }}
+  .hero:after {{ right: 12px; top: 12px; font-size: 48px; }}
+  .kpi {{ padding: 12px; min-height: 88px; }}
+}}
 </style>""", unsafe_allow_html=True)
 
 # ----------------------------- STATE ---------------------------------
