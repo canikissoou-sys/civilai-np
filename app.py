@@ -358,4 +358,4 @@ with tabs[12]:
     st.subheader("RCC preliminary action / stress screening")
     st.markdown('<div class="note">This is not structural design. No reinforcement design, seismic detailing, deflection, shear-capacity, anchorage, slenderness or code-compliance checks are performed.</div>',unsafe_allow_html=True)
     mode=st.selectbox("Member",["Simply supported beam — UDL","Simply supported beam — midspan point load","Column — gross axial stress","One-way slab strip — UDL"])
-    if mode.
+    if mode.startswith("Simply supported"):
