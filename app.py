@@ -356,6 +356,75 @@ with tabs[11]:
 # 13 RCC SCREENING
 with tabs[12]:
     st.subheader("RCC preliminary action / stress screening")
-    st.markdown('<div class="note">This is not structural design. No reinforcement design, seismic detailing, deflection, shear-capacity, anchorage, slenderness or code-compliance checks are performed.</div>',unsafe_allow_html=True)
-    mode=st.selectbox("Member",["Simply supported beam — UDL","Simply supported beam — midspan point load","Column — gross axial stress","One-way slab strip — UDL"])
+    st.markdown(
+        '<div class="note">This is not structural design. '
+        'No reinforcement design, seismic detailing, deflection, '
+        'shear-capacity, anchorage, slenderness or code-compliance '
+        'checks are performed.</div>',
+        unsafe_allow_html=True
+    )
+
+    mode = st.selectbox(
+        "Member",
+        [
+            "Simply supported beam — UDL",
+            "Simply supported beam — midspan point load",
+            "Column — gross axial stress",
+            "One-way slab strip — UDL"
+        ]
+    )
+
     if mode.startswith("Simply supported"):
+        span = st.number_input(
+            "Span (m)", 0.1, 100.0, 4.0, key="rcc_span"
+        )
+
+        if "UDL" in mode:
+            load = st.number_input(
+                "Factored/service line load (kN/m)",
+                0.0, step=1.0, key="rcc_udl"
+            )
+            V = load * span / 2
+            M = load * span**2 / 8
+        else:
+            load = st.number_input(
+                "Point load at midspan (kN)",
+                0.0, step=1.0, key="rcc_point"
+            )
+            V = load / 2
+            M = load * span / 4
+
+        x, y = st.columns(2)
+        x.metric("Maximum support shear", f"{V:,.2f} kN")
+        y.metric("Maximum moment", f"{M:,.2f} kN·m")
+
+    elif mode == "Column — gross axial stress":
+        P = st.number_input("Axial load (kN)", 0.0, key="col_p")
+        bx = st.number_input(
+            "Column width (mm)", 1.0, value=300.0, key="col_b"
+        )
+        by = st.number_input(
+            "Column depth (mm)", 1.0, value=300.0, key="col_d"
+        )
+
+        st.metric(
+            "Gross average axial stress",
+            f"{P * 1000 / (bx * by):,.3f} N/mm²"
+        )
+
+    else:
+        span = st.number_input(
+            "Slab span (m)", 0.1, 30.0, 3.5, key="slab_span"
+        )
+        width = st.number_input(
+            "Strip width (m)", 0.1, 5.0, 1.0, key="slab_width"
+        )
+        load = st.number_input(
+            "Area load (kN/m²)", 0.0, key="slab_load"
+        )
+
+        w = load * width
+        st.metric(
+            "Maximum moment",
+            f"{w * span**2 / 8:,.2f} kN·m"
+        )
