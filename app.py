@@ -7,18 +7,65 @@ from html import escape
 st.set_page_config(page_title="CivilAI Nepal", page_icon="🏗️", layout="wide", initial_sidebar_state="expanded")
 
 # ----------------------------- THEME ---------------------------------
-st.markdown("""<style>
-:root{--navy:#10243a;--blue:#1769aa;--cyan:#12a6a6;--gold:#f0ad4e}
-.stApp{background:linear-gradient(135deg,#f4f8fc 0%,#edf3f8 100%)}
-[data-testid="stSidebar"]{background:linear-gradient(180deg,#10243a,#173e5d);color:white}
-[data-testid="stSidebar"] *{color:white!important}
-.hero{padding:22px 26px;border-radius:18px;background:linear-gradient(115deg,#10243a,#1769aa,#12a6a6);color:white;margin-bottom:18px}
-.hero h1{color:white;margin:0;font-size:30px}.hero p{color:#e8f5ff;margin:6px 0 0}
-.kpi{background:white;border:1px solid #dce7f0;border-radius:14px;padding:16px;box-shadow:0 3px 12px #163b5b0d}
-.kpi small{color:#60758a}.kpi strong{display:block;font-size:25px;color:#123653;margin-top:4px}
-.section{color:#123653;border-bottom:2px solid #12a6a6;padding-bottom:6px;margin-top:10px}
-.stButton>button{border-radius:9px;border:0;background:linear-gradient(90deg,#1769aa,#12a6a6);color:white;font-weight:600}
-div[data-testid="stMetric"]{background:white;padding:12px;border-radius:12px;border:1px solid #dce7f0}
+# Choose System to follow the device/browser appearance preference.
+appearance = st.sidebar.selectbox(
+    "🎨 Appearance",
+    ["System", "Light", "Dark"],
+    index=0,
+    key="civilai_appearance",
+    help="System follows your device appearance setting when supported by your browser."
+)
+
+if appearance == "Dark":
+    page_bg, panel_bg, panel_alt = "#0b1220", "#111c2e", "#17263b"
+    text_color, muted_color, border_color = "#e7eef8", "#a9bad0", "#2a3b52"
+    input_bg, metric_value, table_bg = "#17263b", "#f3f7fc", "#111c2e"
+elif appearance == "System":
+    page_bg, panel_bg, panel_alt = ("var(--civilai-page-bg)", "var(--civilai-panel-bg)", "var(--civilai-panel-alt)")
+    text_color, muted_color, border_color = ("var(--civilai-text)", "var(--civilai-muted)", "var(--civilai-border)")
+    input_bg, metric_value, table_bg = ("var(--civilai-input)", "var(--civilai-metric)", "var(--civilai-table)")
+else:
+    page_bg, panel_bg, panel_alt = "#f4f8fc", "#ffffff", "#edf3f8"
+    text_color, muted_color, border_color = "#18324a", "#60758a", "#dce7f0"
+    input_bg, metric_value, table_bg = "#ffffff", "#123653", "#ffffff"
+
+st.markdown(f"""<style>
+:root {{
+  --civilai-page-bg:#f4f8fc; --civilai-panel-bg:#ffffff;
+  --civilai-panel-alt:#edf3f8; --civilai-text:#18324a;
+  --civilai-muted:#60758a; --civilai-border:#dce7f0;
+  --civilai-input:#ffffff; --civilai-metric:#123653; --civilai-table:#ffffff;
+}}
+@media (prefers-color-scheme: dark) {{
+  :root {{
+    --civilai-page-bg:#0b1220; --civilai-panel-bg:#111c2e;
+    --civilai-panel-alt:#17263b; --civilai-text:#e7eef8;
+    --civilai-muted:#a9bad0; --civilai-border:#2a3b52;
+    --civilai-input:#17263b; --civilai-metric:#f3f7fc; --civilai-table:#111c2e;
+  }}
+}}
+:root {{--navy:#10243a;--blue:#1769aa;--cyan:#12a6a6;--gold:#f0ad4e;--page-bg:{page_bg};--panel-bg:{panel_bg};--text-color:{text_color};--muted-color:{muted_color};--border-color:{border_color};--input-bg:{input_bg};}}
+.stApp,[data-testid="stAppViewContainer"],[data-testid="stMain"] {{background:{page_bg};color:{text_color};}}
+[data-testid="stHeader"] {{background:transparent;}}
+.block-container,.stMarkdown,.stMarkdown p,.stMarkdown li,.stText,label,[data-testid="stWidgetLabel"] p {{color:{text_color};}}
+[data-testid="stCaptionContainer"] {{color:{muted_color};}}
+[data-testid="stSidebar"] {{background:linear-gradient(180deg,#10243a,#173e5d);color:white;}}
+[data-testid="stSidebar"] * {{color:white;}}
+.hero {{padding:22px 26px;border-radius:18px;background:linear-gradient(115deg,#10243a,#1769aa,#12a6a6);color:white;margin-bottom:18px;}}
+.hero h1 {{color:white;margin:0;font-size:30px;}} .hero p {{color:#e8f5ff;margin:6px 0 0;}}
+.kpi {{background:{panel_bg};border:1px solid {border_color};border-radius:14px;padding:16px;box-shadow:0 3px 12px rgba(0,0,0,.10);}}
+.kpi small {{color:{muted_color};}} .kpi strong {{display:block;font-size:25px;color:{metric_value};margin-top:4px;}}
+.section {{color:{text_color};border-bottom:2px solid #12a6a6;padding-bottom:6px;margin-top:10px;}}
+.stButton>button,[data-testid="stFormSubmitButton"] button {{border-radius:9px;border:0;background:linear-gradient(90deg,#1769aa,#12a6a6);color:white;font-weight:600;}}
+div[data-testid="stMetric"] {{background:{panel_bg};color:{text_color};padding:12px;border-radius:12px;border:1px solid {border_color};}}
+div[data-testid="stMetric"] label,div[data-testid="stMetric"] [data-testid="stMetricLabel"] {{color:{muted_color}!important;}}
+div[data-testid="stMetric"] [data-testid="stMetricValue"] {{color:{metric_value}!important;}}
+.stTextInput input,.stNumberInput input,.stTextArea textarea,[data-baseweb="select"]>div,[data-baseweb="input"]>div,[data-baseweb="textarea"]>div {{background-color:{input_bg}!important;color:{text_color}!important;border-color:{border_color}!important;}}
+[data-baseweb="popover"],[role="listbox"] {{background-color:{panel_bg}!important;color:{text_color}!important;}}
+.stTabs [data-baseweb="tab"] {{color:{text_color};}}
+[data-testid="stExpander"] {{background:{panel_bg};border:1px solid {border_color};border-radius:10px;}}
+[data-testid="stDataFrame"],[data-testid="stTable"] {{background:{table_bg};color:{text_color};border:1px solid {border_color};border-radius:8px;}}
+hr {{border-color:{border_color};}}
 </style>""", unsafe_allow_html=True)
 
 # ----------------------------- STATE ---------------------------------
