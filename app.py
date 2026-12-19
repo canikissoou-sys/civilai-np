@@ -1463,6 +1463,9 @@ with st.sidebar.expander("Workspace data"):
                 if k in data: st.session_state[k]=data[k]
             st.success("Workspace restored for this session."); st.rerun()
         except Exception as e: st.error(f"Invalid backup file: {e}")
+
+
+import streamlit as st
 import streamlit as st
 import pandas as pd
 import json, io, uuid, math
