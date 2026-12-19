@@ -187,6 +187,130 @@ a {{ text-decoration-thickness: 1px; text-underline-offset: 3px; }}
 }}
 </style>""", unsafe_allow_html=True)
 
+# ---------------------- SUPABASE AUTH & CLOUD WORKSPACE ----------------------
+# Configure SUPABASE_URL and SUPABASE_KEY in Streamlit Secrets.
+# Use the Supabase publishable/anon key only; never put a service-role key here.
+def get_supabase_client():
+    try:
+        from supabase import create_client
+        url = st.secrets.get("SUPABASE_URL", "")
+        key = st.secrets.get("SUPABASE_KEY", "")
+    except Exception:
+        url, key = "", ""
+    if not url or not key:
+        return None
+    try:
+        return create_client(url, key)
+    except Exception as exc:
+        st.error(f"Could not connect to Supabase: {exc}")
+        return None
+
+supabase = get_supabase_client()
+if supabase is None:
+    st.error("Supabase is not configured. Add SUPABASE_URL and SUPABASE_KEY in Streamlit App → Settings → Secrets.")
+    st.code('[supabase]\nSUPABASE_URL = "https://YOUR_PROJECT.supabase.co"\nSUPABASE_KEY = "YOUR_PUBLISHABLE_OR_ANON_KEY"', language="toml")
+    st.stop()
+
+# Authentication tokens are held only in this Streamlit browser session.
+if "civilai_access_token" in st.session_state and "civilai_refresh_token" in st.session_state:
+    try:
+        supabase.auth.set_session(st.session_state.civilai_access_token, st.session_state.civilai_refresh_token)
+    except Exception:
+        st.session_state.pop("civilai_access_token", None)
+        st.session_state.pop("civilai_refresh_token", None)
+        st.session_state.pop("civilai_user", None)
+
+if not st.session_state.get("civilai_user"):
+    st.markdown('<div class="hero"><h1>🏗️ CivilAI Nepal</h1><p>Secure cloud workspace • Sign in or create an account</p></div>', unsafe_allow_html=True)
+    login_tab, signup_tab = st.tabs(["Sign in", "Create account"])
+    with login_tab:
+        with st.form("civilai_login_form"):
+            login_email = st.text_input("Email address", key="login_email")
+            login_password = st.text_input("Password", type="password", key="login_password")
+            login_submit = st.form_submit_button("Sign in", use_container_width=True)
+        if login_submit:
+            try:
+                result = supabase.auth.sign_in_with_password({"email": login_email.strip(), "password": login_password})
+                if result.user and result.session:
+                    st.session_state.civilai_user = {"id": result.user.id, "email": result.user.email}
+                    st.session_state.civilai_access_token = result.session.access_token
+                    st.session_state.civilai_refresh_token = result.session.refresh_token
+                    st.rerun()
+            except Exception as exc:
+                st.error(f"Sign in failed: {exc}")
+    with signup_tab:
+        with st.form("civilai_signup_form"):
+            signup_name = st.text_input("Your name")
+            signup_company = st.text_input("Company / consultancy name", value="My Civil Engineering Company")
+            signup_email = st.text_input("Email address", key="signup_email")
+            signup_password = st.text_input("Create password (minimum 8 characters)", type="password", key="signup_password")
+            signup_submit = st.form_submit_button("Create secure account", use_container_width=True)
+        if signup_submit:
+            if not signup_name.strip() or not signup_company.strip() or not signup_email.strip() or len(signup_password) < 8:
+                st.error("Please complete all fields. Password must contain at least 8 characters.")
+            else:
+                try:
+                    result = supabase.auth.sign_up({"email": signup_email.strip(), "password": signup_password,
+                                                    "options": {"data": {"full_name": signup_name.strip()}}})
+                    if result.user and result.session:
+                        st.session_state.civilai_user = {"id": result.user.id, "email": result.user.email}
+                        st.session_state.civilai_access_token = result.session.access_token
+                        st.session_state.civilai_refresh_token = result.session.refresh_token
+                        st.session_state.civilai_new_company = signup_company.strip()
+                        st.rerun()
+                    else:
+                        st.success("Account created. Check your email to confirm it, then return here and sign in.")
+                except Exception as exc:
+                    st.error(f"Account creation failed: {exc}")
+    st.info("Your projects and company workspace are stored in your Supabase cloud database. Each signed-in user can access only companies they belong to.")
+    st.stop()
+
+# Resolve the user's company memberships; first-time users create their own company.
+user_id = st.session_state.civilai_user["id"]
+try:
+    memberships = supabase.table("company_members").select("company_id, role, companies(name)").eq("user_id", user_id).execute().data or []
+except Exception as exc:
+    st.error(f"Could not load company memberships. Run supabase_setup.sql first. Details: {exc}")
+    st.stop()
+
+if not memberships:
+    st.markdown('<div class="hero"><h1>Set up your company workspace</h1><p>Create your company space to begin saving projects in the cloud.</p></div>', unsafe_allow_html=True)
+    first_company = st.text_input("Company / consultancy name", value=st.session_state.get("civilai_new_company", "CivilAI Nepal"))
+    if st.button("Create company workspace", type="primary"):
+        try:
+            supabase.rpc("create_civilai_company", {"company_name": first_company.strip()}).execute()
+            st.success("Company workspace created.")
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Could not create company. Check that supabase_setup.sql has been run. Details: {exc}")
+    if st.button("Sign out"):
+        try: supabase.auth.sign_out()
+        except Exception: pass
+        for k in ["civilai_user", "civilai_access_token", "civilai_refresh_token"]: st.session_state.pop(k, None)
+        st.rerun()
+    st.stop()
+
+membership_labels = []
+for m in memberships:
+    company_data = m.get("companies") or {}
+    membership_labels.append((m["company_id"], company_data.get("name", "Company"), m.get("role", "member")))
+if len(membership_labels) == 1:
+    selected_company_id, selected_company_name, selected_role = membership_labels[0]
+else:
+    labels = {f"{name} ({role})": (cid, name, role) for cid, name, role in membership_labels}
+    chosen_label = st.sidebar.selectbox("Company workspace", list(labels.keys()))
+    selected_company_id, selected_company_name, selected_role = labels[chosen_label]
+st.session_state.civilai_company_id = selected_company_id
+st.session_state.civilai_company_name = selected_company_name
+st.sidebar.caption(f"Signed in: {st.session_state.civilai_user.get('email', '')}")
+st.sidebar.caption(f"Workspace: {selected_company_name} • {selected_role}")
+if st.sidebar.button("Sign out", key="civilai_signout"):
+    try: supabase.auth.sign_out()
+    except Exception: pass
+    for k in ["civilai_user", "civilai_access_token", "civilai_refresh_token", "civilai_company_id", "cloud_workspace_loaded"]:
+        st.session_state.pop(k, None)
+    st.rerun()
+
 # ----------------------------- STATE ---------------------------------
 def init_state():
     defaults = {
@@ -203,11 +327,30 @@ def init_state():
             {"Item":"PCC 1:4:8","Unit":"m³","Rate":9500.0,"Category":"Work"},
             {"Item":"RCC 1:2:4","Unit":"m³","Rate":14500.0,"Category":"Work"},
         ],
-        "schedule": [], "drawings": [], "water_items": [], "drain_items": []
+        "schedule": [], "drawings": [], "water_items": [], "drain_items": [],
+        "building_items": [], "irrigation_items": [], "workforce": [], "equipment": [],
+        "procurement": [], "quality_logs": [], "safety_logs": [], "tender_records": []
     }
     for k,v in defaults.items():
         if k not in st.session_state: st.session_state[k] = v
 init_state()
+
+# Load the selected company's persistent workspace after defaults are initialized.
+workspace_keys = ["projects", "boq", "expenses", "quotes", "company", "rates", "schedule", "drawings", "water_items", "drain_items", "building_items", "irrigation_items", "workforce", "equipment", "procurement", "quality_logs", "safety_logs", "tender_records"]
+load_key = f"{st.session_state.civilai_company_id}"
+if st.session_state.get("cloud_workspace_loaded") != load_key:
+    try:
+        saved = supabase.table("civilai_workspaces").select("workspace_data").eq("company_id", st.session_state.civilai_company_id).maybe_single().execute().data
+        if saved and isinstance(saved.get("workspace_data"), dict):
+            for key in workspace_keys:
+                if key in saved["workspace_data"]:
+                    st.session_state[key] = saved["workspace_data"][key]
+        else:
+            st.session_state.company["name"] = st.session_state.civilai_company_name
+        st.session_state.cloud_workspace_loaded = load_key
+    except Exception as exc:
+        st.error(f"Could not load cloud workspace: {exc}")
+        st.stop()
 
 # ----------------------------- HELPERS ---------------------------------
 def money(x):
@@ -259,14 +402,29 @@ def section(title, help_text=None):
     if help_text: st.caption(help_text)
 
 # ----------------------------- SIDEBAR ---------------------------------
-MODULES=["Dashboard","Project Management","BOQ Generator","Project Cost Estimator","Material Calculators","Nepal Rate Library","PDF Reports","Quotation Generator","Drawing Takeoff","Project Schedule","Expense Management","Company Settings","RCC Calculator","Road & Highway Estimation","Bridge Estimation","Surveying Tools","Water Supply Estimation","Drainage & Sewerage","Advanced Reports","AI Assistant"]
+DEPARTMENT_PAGES = {
+    "🏠 Building & House Construction": ["Building & House Construction", "RCC Calculator", "Material Calculators", "Drawing Takeoff"],
+    "🛣️ Road & Highway": ["Road & Highway Estimation", "Surveying Tools", "Drainage & Sewerage"],
+    "🌉 Bridge & Structures": ["Bridge Estimation", "RCC Calculator", "Surveying Tools"],
+    "💧 Water Supply & Irrigation": ["Water Supply Estimation", "Irrigation Estimation", "Drainage & Sewerage"],
+    "📐 Surveying & GIS": ["Surveying Tools", "Drawing Takeoff"],
+    "👷 Construction & Site Management": ["Project Management", "Project Schedule", "Contractor & Workforce", "Equipment Management", "Quality & Safety", "Material Procurement", "Expense Management"],
+    "💰 Estimation, Finance & Tender": ["BOQ Generator", "Project Cost Estimator", "Nepal Rate Library", "Quotation Generator", "Tender & Contract", "PDF Reports", "Advanced Reports"],
+    "🏢 Company & Administration": ["Dashboard", "Company Settings", "AI Assistant"]
+}
+MODULES = sorted(set(x for pages in DEPARTMENT_PAGES.values() for x in pages) | {"Dashboard", "Project Management", "BOQ Generator", "Project Cost Estimator", "Material Calculators", "Nepal Rate Library", "PDF Reports", "Quotation Generator", "Drawing Takeoff", "Project Schedule", "Expense Management", "Company Settings", "RCC Calculator", "Road & Highway Estimation", "Bridge Estimation", "Surveying Tools", "Water Supply Estimation", "Drainage & Sewerage", "Advanced Reports", "AI Assistant"})
 st.sidebar.markdown("# 🏗️ CivilAI Nepal")
-st.sidebar.caption("Civil engineering planning & estimation suite")
-page=st.sidebar.radio("NAVIGATION",MODULES,index=0)
+st.sidebar.caption("Integrated Construction Engineering & Management Platform")
+department = st.sidebar.selectbox("SELECT DEPARTMENT", list(DEPARTMENT_PAGES.keys()), key="department_selector")
+page_options = list(dict.fromkeys(DEPARTMENT_PAGES[department]))
+page = st.sidebar.radio("DEPARTMENT MODULES", page_options, index=0, key="department_module_selector")
+with st.sidebar.expander("All platform modules"):
+    st.caption("Switch department above to access its dedicated modules.")
+    st.write(" • ".join(MODULES))
 st.sidebar.markdown("---")
-st.sidebar.caption("Version 4C • Local session workspace")
+st.sidebar.caption("Phase 4D • Secure cloud workspace • Nepal context")
 
-st.markdown('<div class="hero"><h1>🏗️ CivilAI Nepal</h1><p>Integrated Civil Engineering • Estimation • Project Management • Reporting</p></div>',unsafe_allow_html=True)
+st.markdown('<div class="hero"><h1>🏗️ CivilAI Nepal</h1><p>Building • Roads • Bridges • Water • Irrigation • Surveying • Construction Management</p></div>',unsafe_allow_html=True)
 
 # ----------------------------- 1 DASHBOARD -----------------------------
 if page=="Dashboard":
@@ -493,6 +651,154 @@ elif page=="Advanced Reports":
     st.dataframe(summary,use_container_width=True,hide_index=True)
     df_download(summary,"advanced_summary.csv")
 
+# ----------------------- BUILDING & HOUSE CONSTRUCTION -----------------------
+elif page=="Building & House Construction":
+    section("Building & House Construction Department", "Preliminary building quantity takeoff and cost planning. This is not an architectural approval or structural design service.")
+    tab1,tab2,tab3=st.tabs(["Room & floor planning", "Wall / plaster quantities", "Building concrete quantities"])
+    with tab1:
+        st.subheader("Room schedule")
+        room_name=st.text_input("Room name", "Bedroom", key="b_room_name")
+        room_l=st.number_input("Room length (m)", min_value=0.0, value=4.0, key="b_room_l")
+        room_w=st.number_input("Room width (m)", min_value=0.0, value=3.5, key="b_room_w")
+        floor_count=st.number_input("Number of similar rooms", min_value=1, value=1, key="b_room_count")
+        room_area=room_l*room_w*floor_count
+        st.metric("Total floor area", f"{room_area:.2f} m²")
+        if st.button("Save room schedule", key="b_save_room"):
+            st.session_state.building_items.append({"Type":"Room", "Description":room_name, "Quantity":floor_count, "Unit":"room", "Floor Area (m²)":room_area})
+            st.success("Room schedule saved.")
+    with tab2:
+        wall_len=st.number_input("Total wall length (m)", min_value=0.0, value=30.0, key="b_wall_len")
+        wall_h=st.number_input("Wall height (m)", min_value=0.0, value=3.0, key="b_wall_h")
+        openings=st.number_input("Total door/window opening area (m²)", min_value=0.0, value=5.0, key="b_openings")
+        plaster_sides=st.selectbox("Plaster sides", ["One side", "Both sides"], key="b_plaster_sides")
+        gross=wall_len*wall_h*(2 if plaster_sides=="Both sides" else 1)
+        net=max(0.0,gross-openings*(2 if plaster_sides=="Both sides" else 1))
+        st.metric("Net plaster area", f"{net:.2f} m²")
+        thickness=st.number_input("Plaster thickness (mm)", min_value=0.0, value=12.0, key="b_plaster_t")
+        st.metric("Approx. wet plaster volume", f"{net*thickness/1000:.3f} m³")
+    with tab3:
+        st.caption("Enter member dimensions from approved drawings; these are quantity calculations only.")
+        footing_n=st.number_input("Number of footings", min_value=0, value=4, key="b_fn")
+        fl=st.number_input("Footing length (m)", min_value=0.0, value=1.5, key="b_fl")
+        fw=st.number_input("Footing width (m)", min_value=0.0, value=1.5, key="b_fw")
+        ft=st.number_input("Footing thickness (m)", min_value=0.0, value=.45, key="b_ft")
+        footing_vol=footing_n*fl*fw*ft
+        st.metric("Footing concrete volume", f"{footing_vol:.3f} m³")
+        st.metric("Footing concrete incl. 5% allowance", f"{footing_vol*1.05:.3f} m³")
+    if st.session_state.building_items:
+        st.subheader("Saved building schedule")
+        st.dataframe(pd.DataFrame(st.session_state.building_items), use_container_width=True, hide_index=True)
+    st.warning("Structural sizing, reinforcement design, seismic design, foundation adequacy, fire/egress and municipal code compliance must be completed and checked by qualified professionals.")
+
+# ----------------------- IRRIGATION ESTIMATION -----------------------
+elif page=="Irrigation Estimation":
+    section("Irrigation & Canal Estimation", "Preliminary quantities for canal lining, excavation and water conveyance.")
+    tab1,tab2=st.tabs(["Canal section", "Lining quantities"])
+    with tab1:
+        canal_len=st.number_input("Canal length (m)", min_value=0.0, value=500.0, key="ir_len")
+        bed=st.number_input("Bed width (m)", min_value=0.0, value=1.0, key="ir_bed")
+        depth=st.number_input("Water depth (m)", min_value=0.0, value=.8, key="ir_depth")
+        side_h=st.number_input("Side slope horizontal:vertical (H:1V)", min_value=0.0, value=1.0, key="ir_side")
+        top=bed+2*side_h*depth
+        area=(bed+top)*depth/2
+        st.metric("Top width", f"{top:.3f} m")
+        st.metric("Approx. excavation volume", f"{area*canal_len:.3f} m³")
+    with tab2:
+        lining_t=st.number_input("Lining thickness (m)", min_value=0.0, value=.075, key="ir_t")
+        wetted=bed+2*depth*math.sqrt(1+side_h**2)
+        lining_vol=wetted*canal_len*lining_t
+        st.metric("Approx. lining concrete volume", f"{lining_vol:.3f} m³")
+        if st.button("Add canal lining to BOQ", key="ir_add_boq"):
+            add_boq("Canal lining concrete", "m³", lining_vol, rate_lookup("RCC 1:2:4"), "Irrigation")
+            st.success("Canal lining quantity added to BOQ. Check rate and specification.")
+    st.warning("Hydraulic capacity, sediment, freeboard, seepage, geotechnical stability and authority criteria are not designed by this estimator.")
+
+# ----------------------- CONTRACTOR & WORKFORCE -----------------------
+elif page=="Contractor & Workforce":
+    section("Contractor & Workforce Management", "Register contractors, subcontractors and labour teams for the selected company workspace.")
+    with st.form("workforce_form"):
+        person=st.text_input("Worker / contractor / subcontractor name")
+        trade=st.selectbox("Trade / role", ["Mason", "Carpenter", "Steel fixer", "Electrician", "Plumber", "Operator", "Site engineer", "Subcontractor", "Other"])
+        workers=st.number_input("Number of persons", min_value=1, value=1)
+        daily_rate=st.number_input("Daily rate (NPR/person)", min_value=0.0, value=1500.0)
+        contact=st.text_input("Contact (optional)")
+        if st.form_submit_button("Save workforce record"):
+            if person.strip():
+                st.session_state.workforce.append({"Name":person.strip(),"Trade":trade,"Persons":int(workers),"Daily Rate (NPR)":daily_rate,"Contact":contact})
+                st.success("Workforce record saved.")
+            else: st.error("Enter a name.")
+    if st.session_state.workforce: st.dataframe(pd.DataFrame(st.session_state.workforce), use_container_width=True, hide_index=True)
+
+# ----------------------- EQUIPMENT MANAGEMENT -----------------------
+elif page=="Equipment Management":
+    section("Equipment & Machinery Management", "Track equipment availability, hire rates and operating hours.")
+    with st.form("equipment_form"):
+        eq_name=st.text_input("Equipment name", "Excavator")
+        eq_id=st.text_input("Equipment ID / plate (optional)")
+        eq_qty=st.number_input("Quantity", min_value=1, value=1)
+        eq_rate=st.number_input("Hire rate (NPR/hour)", min_value=0.0, value=4500.0)
+        eq_hours=st.number_input("Planned hours", min_value=0.0, value=8.0)
+        if st.form_submit_button("Save equipment"):
+            st.session_state.equipment.append({"Equipment":eq_name,"ID":eq_id,"Quantity":int(eq_qty),"Rate (NPR/hour)":eq_rate,"Planned Hours":eq_hours,"Estimated Cost (NPR)":eq_qty*eq_rate*eq_hours})
+            st.success("Equipment record saved.")
+    if st.session_state.equipment: st.dataframe(pd.DataFrame(st.session_state.equipment), use_container_width=True, hide_index=True)
+
+# ----------------------- MATERIAL PROCUREMENT -----------------------
+elif page=="Material Procurement":
+    section("Material Procurement & Inventory", "Record material requests, suppliers, quantities and purchase values.")
+    with st.form("procurement_form"):
+        mat=st.text_input("Material name", "Cement")
+        supplier=st.text_input("Supplier")
+        qty=st.number_input("Quantity", min_value=0.0, value=100.0)
+        unit=st.text_input("Unit", "bag")
+        unit_rate=st.number_input("Unit rate (NPR)", min_value=0.0, value=900.0)
+        status=st.selectbox("Status", ["Requested", "Quoted", "Ordered", "Received", "Paid"])
+        if st.form_submit_button("Save procurement record"):
+            st.session_state.procurement.append({"Material":mat,"Supplier":supplier,"Quantity":qty,"Unit":unit,"Rate (NPR)":unit_rate,"Total (NPR)":qty*unit_rate,"Status":status})
+            st.success("Procurement record saved.")
+    if st.session_state.procurement: st.dataframe(pd.DataFrame(st.session_state.procurement), use_container_width=True, hide_index=True)
+
+# ----------------------- QUALITY & SAFETY -----------------------
+elif page=="Quality & Safety":
+    section("Quality Control & Site Safety", "Maintain inspection and safety observation logs. This is a recordkeeping aid, not a substitute for a project-specific QA/QC or HSE plan.")
+    t1,t2=st.tabs(["Quality inspection", "Safety observation"])
+    with t1:
+        with st.form("quality_form"):
+            qdate=st.date_input("Inspection date", date.today())
+            activity=st.text_input("Activity / work item")
+            location=st.text_input("Location / chainage / floor")
+            result=st.selectbox("Inspection result", ["Accepted", "Accepted with comments", "Rejected / rework required", "Pending test"])
+            remarks=st.text_area("Remarks / test reference")
+            if st.form_submit_button("Save quality log"):
+                st.session_state.quality_logs.append({"Date":str(qdate),"Activity":activity,"Location":location,"Result":result,"Remarks":remarks})
+                st.success("Quality log saved.")
+        if st.session_state.quality_logs: st.dataframe(pd.DataFrame(st.session_state.quality_logs), use_container_width=True, hide_index=True)
+    with t2:
+        with st.form("safety_form"):
+            sdate=st.date_input("Observation date", date.today(), key="safety_date")
+            hazard=st.text_input("Hazard / observation")
+            risk=st.selectbox("Risk level", ["Low", "Medium", "High", "Critical"])
+            action=st.text_area("Corrective action / responsible person")
+            if st.form_submit_button("Save safety observation"):
+                st.session_state.safety_logs.append({"Date":str(sdate),"Hazard":hazard,"Risk":risk,"Action":action})
+                st.success("Safety observation saved.")
+        if st.session_state.safety_logs: st.dataframe(pd.DataFrame(st.session_state.safety_logs), use_container_width=True, hide_index=True)
+
+# ----------------------- TENDER & CONTRACT -----------------------
+elif page=="Tender & Contract":
+    section("Tender & Contract Management", "Prepare a simple tender register and track submission / award status.")
+    with st.form("tender_form"):
+        tender_name=st.text_input("Tender / contract title")
+        client=st.text_input("Client / employer")
+        reference=st.text_input("Tender reference number")
+        bid_amount=st.number_input("Bid amount (NPR)", min_value=0.0, value=0.0)
+        deadline=st.date_input("Submission / milestone date", date.today())
+        tender_status=st.selectbox("Status", ["Preparing", "Submitted", "Under evaluation", "Awarded", "Not awarded", "On hold"])
+        if st.form_submit_button("Save tender record"):
+            st.session_state.tender_records.append({"Tender":tender_name,"Client":client,"Reference":reference,"Bid Amount (NPR)":bid_amount,"Date":str(deadline),"Status":tender_status})
+            st.success("Tender record saved.")
+    if st.session_state.tender_records: st.dataframe(pd.DataFrame(st.session_state.tender_records), use_container_width=True, hide_index=True)
+
 # ----------------------------- AI ASSISTANT -----------------------------
 elif page=="AI Assistant":
     section("AI Civil Engineering Assistant","Optional AI support. Add API credits and configure OPENAI_API_KEY in Streamlit Secrets to enable live answers.")
@@ -514,12 +820,26 @@ elif page=="AI Assistant":
                 st.markdown(response.choices[0].message.content)
             except Exception as e: st.error(f"AI request failed: {e}. Check API key, billing and model access.")
 
+# Save the complete workspace to Supabase on each app run. RLS enforces company membership.
+try:
+    workspace_payload = {k: st.session_state.get(k) for k in workspace_keys}
+    supabase.table("civilai_workspaces").upsert({
+        "company_id": st.session_state.civilai_company_id,
+        "workspace_data": workspace_payload,
+        "updated_by": user_id,
+        "updated_at": datetime.utcnow().isoformat()
+    }, on_conflict="company_id").execute()
+    st.session_state.cloud_save_status = "Saved to cloud"
+except Exception as cloud_exc:
+    st.session_state.cloud_save_status = f"Cloud save issue: {cloud_exc}"
+    st.warning(f"Your current changes may not have reached the cloud. Please check your connection and database policies. Details: {cloud_exc}")
+
 # ----------------------------- FOOTER / DATA -----------------------------
 st.markdown("---")
-st.caption("CivilAI Nepal • Preliminary engineering and project-management support. Verify all rates, quantities, designs and statutory requirements with qualified professionals and the relevant Nepal authority.")
+st.caption("CivilAI Nepal • Department-based construction platform • Supabase cloud workspace enabled • Preliminary engineering and project-management support. Verify all rates, quantities, designs and statutory requirements with qualified professionals and the relevant Nepal authority.")
 with st.sidebar.expander("Workspace data"):
-    st.caption("Current records are held in Streamlit session state. They are not yet stored in a permanent cloud database.")
-    export={k:st.session_state[k] for k in ["projects","boq","expenses","quotes","company","rates","schedule","drawings","water_items","drain_items"]}
+    st.caption("Workspace data is synchronized with your selected Supabase company workspace. Keep downloading backups periodically.")
+    export={k:st.session_state[k] for k in ["projects","boq","expenses","quotes","company","rates","schedule","drawings","water_items","drain_items","building_items","irrigation_items","workforce","equipment","procurement","quality_logs","safety_logs","tender_records"]}
     st.download_button("Download workspace backup (JSON)",json.dumps(export,indent=2,default=str),"civilai_workspace_backup.json","application/json")
     uploaded=st.file_uploader("Restore workspace backup",type=["json"])
     if uploaded is not None and st.button("Restore backup"):
