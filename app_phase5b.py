@@ -988,5 +988,82 @@ elif page=="Quality & Safety":
             result=st.selectbox("Inspection result", ["Accepted", "Accepted with comments", "Rejected / rework required", "Pending test"])
             remarks=st.text_area("Remarks / test reference")
             if st.form_submit_button("Save quality log"):
-                st.session_state.quality_logs.append({"Date":str(qdate)
-...
+                st.session_state.quality_logs.append({"Date":str(qdate),"Activity":activity,"Location":location,"Result":result,"Remarks":remarks})
+                st.success("Quality log saved.")
+        if st.session_state.quality_logs: st.dataframe(pd.DataFrame(st.session_state.quality_logs), use_container_width=True, hide_index=True)
+    with t2:
+        with st.form("safety_form"):
+            sdate=st.date_input("Observation date", date.today(), key="safety_date")
+            hazard=st.text_input("Hazard / observation")
+            risk=st.selectbox("Risk level", ["Low", "Medium", "High", "Critical"])
+            action=st.text_area("Corrective action / responsible person")
+            if st.form_submit_button("Save safety observation"):
+                st.session_state.safety_logs.append({"Date":str(sdate),"Hazard":hazard,"Risk":risk,"Action":action})
+                st.success("Safety observation saved.")
+        if st.session_state.safety_logs: st.dataframe(pd.DataFrame(st.session_state.safety_logs), use_container_width=True, hide_index=True)
+
+# ----------------------- TENDER & CONTRACT -----------------------
+elif page=="Tender & Contract":
+    section("Tender & Contract Management", "Prepare a simple tender register and track submission / award status.")
+    with st.form("tender_form"):
+        tender_name=st.text_input("Tender / contract title")
+        client=st.text_input("Client / employer")
+        reference=st.text_input("Tender reference number")
+        bid_amount=st.number_input("Bid amount (NPR)", min_value=0.0, value=0.0)
+        deadline=st.date_input("Submission / milestone date", date.today())
+        tender_status=st.selectbox("Status", ["Preparing", "Submitted", "Under evaluation", "Awarded", "Not awarded", "On hold"])
+        if st.form_submit_button("Save tender record"):
+            st.session_state.tender_records.append({"Tender":tender_name,"Client":client,"Reference":reference,"Bid Amount (NPR)":bid_amount,"Date":str(deadline),"Status":tender_status})
+            st.success("Tender record saved.")
+    if st.session_state.tender_records: st.dataframe(pd.DataFrame(st.session_state.tender_records), use_container_width=True, hide_index=True)
+
+# ----------------------------- AI ASSISTANT -----------------------------
+elif page=="AI Assistant":
+    section("AI Civil Engineering Assistant","Optional AI support. Add API credits and configure OPENAI_API_KEY in Streamlit Secrets to enable live answers.")
+    st.info("The AI service is optional. All non-AI modules remain available without API credits.")
+    prompt=st.text_area("Ask a civil engineering question",placeholder="Example: Explain the material calculation for 10 m³ of 1:2:4 concrete.",height=130)
+    if st.button("Ask AI"):
+        try:
+            api_key=st.secrets.get("OPENAI_API_KEY","")
+        except Exception:
+            api_key=""
+        if not api_key: st.warning("OPENAI_API_KEY is not configured in Streamlit Secrets.")
+        elif not prompt.strip(): st.warning("Please enter a question.")
+        else:
+            try:
+                from openai import OpenAI
+                client=OpenAI(api_key=api_key)
+                with st.spinner("Generating response..."):
+                    response=client.chat.completions.create(model="gpt-4o-mini",messages=[{"role":"system","content":"You are a helpful civil engineering education assistant. Explain assumptions and calculations step by step. Use Nepal context where relevant. Do not certify structural safety, replace licensed engineering review, or invent code clauses. State when current local standards must be verified."},{"role":"user","content":prompt}],temperature=.2)
+                st.markdown(response.choices[0].message.content)
+            except Exception as e: st.error(f"AI request failed: {e}. Check API key, billing and model access.")
+
+# Save the complete workspace to Supabase on each app run. RLS enforces company membership.
+try:
+    workspace_payload = {k: st.session_state.get(k) for k in workspace_keys}
+    supabase.table("civilai_workspaces").upsert({
+        "company_id": st.session_state.civilai_company_id,
+        "workspace_data": workspace_payload,
+        "updated_by": user_id,
+        "updated_at": datetime.utcnow().isoformat()
+    }, on_conflict="company_id").execute()
+    st.session_state.cloud_save_status = "Saved to cloud"
+except Exception as cloud_exc:
+    st.session_state.cloud_save_status = f"Cloud save issue: {cloud_exc}"
+    st.warning(f"Your current changes may not have reached the cloud. Please check your connection and database policies. Details: {cloud_exc}")
+
+# ----------------------------- FOOTER / DATA -----------------------------
+st.markdown("---")
+st.caption("CivilAI Nepal Professional Edition — Phase 5B • Department-based construction platform • Supabase cloud workspace enabled • Preliminary engineering and project-management support. Verify all rates, quantities, designs and statutory requirements with qualified professionals and the relevant Nepal authority.")
+with st.sidebar.expander("Workspace data"):
+    st.caption('Workspace data is synchronized with your selected Supabase company workspace. Keep downloading backups periodically.')
+    export={k:st.session_state[k] for k in ["projects","boq","expenses","quotes","company","rates","schedule","drawings","drawing_measurements","water_items","drain_items","building_items","irrigation_items","workforce","equipment","procurement","quality_logs","safety_logs","tender_records"]}
+    st.download_button("Download workspace backup (JSON)",json.dumps(export,indent=2,default=str),"civilai_workspace_backup.json","application/json")
+    uploaded=st.file_uploader("Restore workspace backup",type=["json"])
+    if uploaded is not None and st.button("Restore backup"):
+        try:
+            data=json.load(uploaded)
+            for k in export:
+                if k in data: st.session_state[k]=data[k]
+            st.success("Workspace restored for this session."); st.rerun()
+        except Exception as e: st.error(f"Invalid backup file: {e}")
