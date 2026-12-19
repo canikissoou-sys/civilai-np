@@ -4,7 +4,7 @@ import json, io, uuid, math
 from datetime import date, datetime, timedelta
 from html import escape
 
-st.set_page_config(page_title="CivilAI Nepal Professional Edition — Phase 5", page_icon="🏗️", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="CivilAI Nepal Professional Edition — Phase 6", page_icon="🏗️", layout="wide", initial_sidebar_state="expanded")
 APP_RELEASE = "CivilAI Nepal Professional Edition — Combined Phase 5C + 5D + 6"
 
 # ----------------------------- THEME ---------------------------------
@@ -472,19 +472,96 @@ DEPARTMENT_PAGES = {
 MODULES = sorted(set(x for pages in DEPARTMENT_PAGES.values() for x in pages) | {"Dashboard", "Project Management", "BOQ Generator", "Project Cost Estimator", "Material Calculators", "Nepal Rate Library", "PDF Reports", "Quotation Generator", "Drawing Takeoff", "Project Schedule", "Expense Management", "Company Settings", "RCC Calculator", "Road & Highway Estimation", "Bridge Estimation", "Surveying Tools", "Water Supply Estimation", "Drainage & Sewerage", "Advanced Reports", "Professional Dashboard", "AI Assistant"})
 st.sidebar.markdown("# 🏗️ CivilAI Nepal")
 st.sidebar.caption("Integrated Construction Engineering & Management Platform")
-department = st.sidebar.selectbox("SELECT DEPARTMENT", list(DEPARTMENT_PAGES.keys()), key="department_selector")
-page_options = list(dict.fromkeys(DEPARTMENT_PAGES[department]))
-page = st.sidebar.radio("DEPARTMENT MODULES", page_options, index=0, key="department_module_selector")
+PORTFOLIO_HOME = "🏠 Portfolio Home"
+DEPARTMENT_ICONS = {
+    "🏠 Building & House Construction": ("🏠", "Building design, RCC, materials and drawing takeoff"),
+    "🛣️ Road & Highway": ("🛣️", "Road estimation, surveying and drainage"),
+    "🌉 Bridge & Structures": ("🌉", "Bridge works, structural estimation and RCC"),
+    "💧 Water Supply & Irrigation": ("💧", "Water supply, irrigation and sewerage systems"),
+    "📐 Surveying & GIS": ("📐", "Survey tools, measurements and drawing quantities"),
+    "👷 Construction & Site Management": ("👷", "Projects, schedules, workforce, equipment and site controls"),
+    "💰 Estimation, Finance & Tender": ("💰", "BOQ, cost estimates, Nepal rates, quotations and tenders"),
+    "🏢 Company & Administration": ("🏢", "Company workspace, dashboards, settings and AI assistant"),
+    "🚀 Phase 5C / 5D / Phase 6": ("🚀", "Portfolio control, engineering tools, risks, RFIs and site diary"),
+}
+
+def open_portfolio_department(dept):
+    st.session_state["civilai_department_selector_v2"] = dept
+    st.session_state["civilai_department_module_selector_v2"] = DEPARTMENT_PAGES[dept][0]
+
+st.sidebar.markdown("# 🏗️ CivilAI Nepal")
+st.sidebar.caption("Integrated Construction Engineering & Management Platform")
+nav_options = [PORTFOLIO_HOME] + list(DEPARTMENT_PAGES.keys())
+department = st.sidebar.selectbox("PORTFOLIO / DEPARTMENT", nav_options, key="civilai_department_selector_v2")
+if department == PORTFOLIO_HOME:
+    page = "Portfolio Home"
+else:
+    page_options = list(dict.fromkeys(DEPARTMENT_PAGES[department]))
+    current_module = st.session_state.get("civilai_department_module_selector_v2")
+    module_index = page_options.index(current_module) if current_module in page_options else 0
+    page = st.sidebar.radio("DEPARTMENT MODULES", page_options, index=module_index, key="civilai_department_module_selector_v2")
 with st.sidebar.expander("All platform modules"):
-    st.caption("Switch department above to access its dedicated modules.")
+    st.caption("Choose a department above to open its modules.")
     st.write(" • ".join(MODULES))
 st.sidebar.markdown("---")
 st.sidebar.caption("Combined Phase 5C + 5D + 6 • Nepal construction workspace")
 
-st.markdown('<div class="hero"><h1>🏗️ CivilAI Nepal</h1><p>Building • Roads • Bridges • Water • Irrigation • Surveying • Construction Management</p></div>',unsafe_allow_html=True)
+st.markdown('<div class="hero"><h1>🏗️ CivilAI Nepal</h1><p>Professional Civil Engineering • Project Delivery • Construction Management</p></div>',unsafe_allow_html=True)
+
+# ----------------------------- PORTFOLIO HOME -----------------------------
+if page == "Portfolio Home":
+    section("Your Engineering Portfolio", "Choose a major department below. Each card opens its dedicated workspace and tools.")
+    projects_home = pd.DataFrame(st.session_state.get("projects", []))
+    boq_home = pd.DataFrame(st.session_state.get("boq", []))
+    expenses_home = pd.DataFrame(st.session_state.get("expenses", []))
+    def home_sum(df, col):
+        return float(pd.to_numeric(df[col], errors="coerce").fillna(0).sum()) if col in df.columns else 0.0
+    h1, h2, h3, h4 = st.columns(4)
+    h1.metric("Total Projects", len(projects_home))
+    h2.metric("BOQ Items", len(boq_home))
+    h3.metric("BOQ Value", money(home_sum(boq_home, "Amount (NPR)")))
+    h4.metric("Recorded Expenses", money(home_sum(expenses_home, "Amount")))
+    st.markdown("### Explore Departments")
+    dept_items = list(DEPARTMENT_PAGES.items())
+    for start in range(0, len(dept_items), 3):
+        cols = st.columns(3, gap="large")
+        for col, (dept, module_list) in zip(cols, dept_items[start:start+3]):
+            icon, description = DEPARTMENT_ICONS[dept]
+            with col:
+                with st.container(border=True):
+                    st.markdown(f"<div style='font-size:38px;line-height:1.2'>{icon}</div>", unsafe_allow_html=True)
+                    st.markdown(f"#### {escape(dept.split(' ', 1)[1])}")
+                    st.caption(description)
+                    st.caption(f"{len(module_list)} available modules")
+                    st.button("Open department  →", key=f"portfolio_open_{start}_{dept}", use_container_width=True,
+                              on_click=open_portfolio_department, args=(dept,))
+    st.markdown("### Quick Access")
+    quick_items = [
+        ("📁 Project Management", "Construction project register", "Construction & Site Management", "Project Management"),
+        ("🧾 BOQ Generator", "Quantities, rates and item totals", "Estimation, Finance & Tender", "BOQ Generator"),
+        ("💵 Project Cost Estimator", "Estimate project costs", "Estimation, Finance & Tender", "Project Cost Estimator"),
+        ("📐 Drawing Takeoff", "Measure drawings and transfer quantities", "Building & House Construction", "Drawing Takeoff"),
+        ("📊 Portfolio Control", "Project-wide performance and controls", "🚀 Phase 5C / 5D / Phase 6", "Phase 6 Portfolio Control"),
+        ("📄 PDF Reports", "Prepare project reports", "Estimation, Finance & Tender", "PDF Reports"),
+    ]
+    qcols = st.columns(3, gap="large")
+    for i, (label, desc, dept, module) in enumerate(quick_items):
+        with qcols[i % 3]:
+            with st.container(border=True):
+                st.markdown(f"#### {label}")
+                st.caption(desc)
+                def _open_quick(d=dept, m=module):
+                    st.session_state["civilai_department_selector_v2"] = d
+                    st.session_state["civilai_department_module_selector_v2"] = m
+                st.button("Open tool  →", key=f"portfolio_quick_{i}", use_container_width=True, on_click=_open_quick)
+    if not projects_home.empty:
+        st.markdown("### Recent Projects")
+        cols = [c for c in ["Project", "Type", "Status", "Budget (NPR)", "Target End"] if c in projects_home.columns]
+        st.dataframe(projects_home[cols] if cols else projects_home, use_container_width=True, hide_index=True)
+    st.caption("Portfolio cards are navigation shortcuts. Project records and calculations remain in their existing company workspace.")
 
 # ----------------------------- 1 DASHBOARD -----------------------------
-if page=="Professional Dashboard":
+elif page=="Professional Dashboard":
     section("Professional Project Intelligence", "Phase 5A • Portfolio overview using existing workspace records. No database migration or new tables are required.")
 
     projects = pd.DataFrame(st.session_state.get("projects", []))
@@ -1231,4 +1308,3 @@ with st.sidebar.expander("Workspace data"):
                 if k in data: st.session_state[k]=data[k]
             st.success("Workspace restored for this session."); st.rerun()
         except Exception as e: st.error(f"Invalid backup file: {e}")
-
