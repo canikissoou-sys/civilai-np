@@ -936,4 +936,4 @@ except Exception as cloud_exc:
 st.markdown("---")
 st.caption("CivilAI Nepal • Department-based construction platform • Supabase cloud workspace enabled • Preliminary engineering and project-management support. Verify all rates, quantities, designs and statutory requirements with qualified professionals and the relevant Nepal authority.")
 with st.sidebar.expander("Workspace data"):
-    st.caption("
+    st.caption('
