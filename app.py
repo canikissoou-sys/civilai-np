@@ -4,7 +4,8 @@ import json, io, uuid, math
 from datetime import date, datetime, timedelta
 from html import escape
 
-st.set_page_config(page_title="CivilAI Nepal", page_icon="🏗️", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="CivilAI Nepal Professional Edition — Phase 6", page_icon="🏗️", layout="wide", initial_sidebar_state="expanded")
+APP_RELEASE = "CivilAI Nepal Professional Edition — Combined Phase 5C + 5D + 6"
 
 # ----------------------------- THEME ---------------------------------
 # Choose System to follow the device/browser appearance preference.
@@ -334,16 +335,17 @@ def init_state():
             {"Item":"PCC 1:4:8","Unit":"m³","Rate":9500.0,"Category":"Work"},
             {"Item":"RCC 1:2:4","Unit":"m³","Rate":14500.0,"Category":"Work"},
         ],
-        "schedule": [], "drawings": [], "water_items": [], "drain_items": [],
+        "schedule": [], "drawings": [], "drawing_measurements": [], "water_items": [], "drain_items": [],
         "building_items": [], "irrigation_items": [], "workforce": [], "equipment": [],
-        "procurement": [], "quality_logs": [], "safety_logs": [], "tender_records": []
+        "procurement": [], "quality_logs": [], "safety_logs": [], "tender_records": [],
+        "risk_register": [], "rfi_register": [], "variation_orders": [], "document_register": [], "daily_site_diary": [], "engineering_calculations": []
     }
     for k,v in defaults.items():
         if k not in st.session_state: st.session_state[k] = v
 init_state()
 
 # Load the selected company's persistent workspace after defaults are initialized.
-workspace_keys = ["projects", "boq", "expenses", "quotes", "company", "rates", "schedule", "drawings", "water_items", "drain_items", "building_items", "irrigation_items", "workforce", "equipment", "procurement", "quality_logs", "safety_logs", "tender_records"]
+workspace_keys = ["projects", "boq", "expenses", "quotes", "company", "rates", "schedule", "drawings", "drawing_measurements", "water_items", "drain_items", "building_items", "irrigation_items", "workforce", "equipment", "procurement", "quality_logs", "safety_logs", "tender_records", "risk_register", "rfi_register", "variation_orders", "document_register", "daily_site_diary", "engineering_calculations"]
 load_key = f"{st.session_state.civilai_company_id}"
 if st.session_state.get("cloud_workspace_loaded") != load_key:
     try:
@@ -394,22 +396,57 @@ def show_boq():
         if st.button("Clear BOQ", key="clear_boq"):
             st.session_state.boq=[]; st.rerun()
 def pdf_bytes(title, paragraphs, table_df=None):
+    """Build a PDF report and return its bytes; errors are shown in the app."""
     try:
         from reportlab.lib import colors
         from reportlab.lib.pagesizes import A4
         from reportlab.lib.styles import getSampleStyleSheet
-        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
         from reportlab.lib.units import mm
-        buf=io.BytesIO(); doc=SimpleDocTemplate(buf,pagesize=A4,rightMargin=15*mm,leftMargin=15*mm,topMargin=15*mm,bottomMargin=15*mm)
-        styles=getSampleStyleSheet(); story=[Paragraph(escape(st.session_state.company.get("name","CivilAI Nepal")),styles['Title']),Paragraph(escape(title),styles['Heading2']),Spacer(1,8)]
-        for p in paragraphs: story.append(Paragraph(escape(str(p)),styles['BodyText'])); story.append(Spacer(1,5))
-        if table_df is not None and len(table_df):
-            data=[list(map(str,table_df.columns))]+table_df.astype(str).values.tolist()
-            t=Table(data,repeatRows=1); t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#1769aa')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('GRID',(0,0),(-1,-1),.4,colors.grey),('FONTSIZE',(0,0),(-1,-1),7),('VALIGN',(0,0),(-1,-1),'TOP')]))
-            story.append(t)
-        doc.build(story); return buf.getvalue()
-    except Exception as e:
-        st.error(f"PDF generation failed: {e}. Check requirements.txt includes reportlab."); return None
+        from reportlab.platypus import (
+            SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+        )
+
+        buffer = io.BytesIO()
+        document = SimpleDocTemplate(
+            buffer,
+            pagesize=A4,
+            rightMargin=15 * mm,
+            leftMargin=15 * mm,
+            topMargin=15 * mm,
+            bottomMargin=15 * mm,
+        )
+        styles = getSampleStyleSheet()
+        company_name = st.session_state.company.get("name", "CivilAI Nepal")
+        story = [
+            Paragraph(escape(str(company_name)), styles["Title"]),
+            Paragraph(escape(str(title)), styles["Heading2"]),
+            Spacer(1, 8),
+        ]
+        for paragraph in paragraphs:
+            story.append(Paragraph(escape(str(paragraph)), styles["BodyText"]))
+            story.append(Spacer(1, 5))
+
+        if table_df is not None and not table_df.empty:
+            table_data = [list(map(str, table_df.columns))]
+            table_data.extend(table_df.astype(str).values.tolist())
+            report_table = Table(table_data, repeatRows=1)
+            report_table.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1769aa")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+                ("FONTSIZE", (0, 0), (-1, -1), 7),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ]))
+            story.append(report_table)
+
+        document.build(story)
+        return buffer.getvalue()
+    except Exception as exc:
+        st.error(
+            f"PDF generation failed: {exc}. "
+            "Check that requirements.txt includes reportlab."
+        )
+        return None
 
 def rate_lookup(item):
     for r in st.session_state.rates:
@@ -429,24 +466,276 @@ DEPARTMENT_PAGES = {
     "📐 Surveying & GIS": ["Surveying Tools", "Drawing Takeoff"],
     "👷 Construction & Site Management": ["Project Management", "Project Schedule", "Contractor & Workforce", "Equipment Management", "Quality & Safety", "Material Procurement", "Expense Management"],
     "💰 Estimation, Finance & Tender": ["BOQ Generator", "Project Cost Estimator", "Nepal Rate Library", "Quotation Generator", "Tender & Contract", "PDF Reports", "Advanced Reports"],
-    "🏢 Company & Administration": ["Dashboard", "Company Settings", "AI Assistant"]
+    "🏢 Company & Administration": ["Dashboard", "Professional Dashboard", "Company Settings", "AI Assistant"],
+    "🚀 Phase 5C / 5D / Phase 6": ["Phase 6 Portfolio Control", "Engineering Calculators Pro", "Risk & Issue Register", "RFI & Technical Queries", "Variation & Change Orders", "Document Register", "Daily Site Diary"]
 }
-MODULES = sorted(set(x for pages in DEPARTMENT_PAGES.values() for x in pages) | {"Dashboard", "Project Management", "BOQ Generator", "Project Cost Estimator", "Material Calculators", "Nepal Rate Library", "PDF Reports", "Quotation Generator", "Drawing Takeoff", "Project Schedule", "Expense Management", "Company Settings", "RCC Calculator", "Road & Highway Estimation", "Bridge Estimation", "Surveying Tools", "Water Supply Estimation", "Drainage & Sewerage", "Advanced Reports", "AI Assistant"})
+MODULES = sorted(set(x for pages in DEPARTMENT_PAGES.values() for x in pages) | {"Dashboard", "Project Management", "BOQ Generator", "Project Cost Estimator", "Material Calculators", "Nepal Rate Library", "PDF Reports", "Quotation Generator", "Drawing Takeoff", "Project Schedule", "Expense Management", "Company Settings", "RCC Calculator", "Road & Highway Estimation", "Bridge Estimation", "Surveying Tools", "Water Supply Estimation", "Drainage & Sewerage", "Advanced Reports", "Professional Dashboard", "AI Assistant"})
 st.sidebar.markdown("# 🏗️ CivilAI Nepal")
 st.sidebar.caption("Integrated Construction Engineering & Management Platform")
-department = st.sidebar.selectbox("SELECT DEPARTMENT", list(DEPARTMENT_PAGES.keys()), key="department_selector")
-page_options = list(dict.fromkeys(DEPARTMENT_PAGES[department]))
-page = st.sidebar.radio("DEPARTMENT MODULES", page_options, index=0, key="department_module_selector")
+PORTFOLIO_HOME = "🏠 Portfolio Home"
+DEPARTMENT_ICONS = {
+    "🏠 Building & House Construction": ("🏠", "Building design, RCC, materials and drawing takeoff"),
+    "🛣️ Road & Highway": ("🛣️", "Road estimation, surveying and drainage"),
+    "🌉 Bridge & Structures": ("🌉", "Bridge works, structural estimation and RCC"),
+    "💧 Water Supply & Irrigation": ("💧", "Water supply, irrigation and sewerage systems"),
+    "📐 Surveying & GIS": ("📐", "Survey tools, measurements and drawing quantities"),
+    "👷 Construction & Site Management": ("👷", "Projects, schedules, workforce, equipment and site controls"),
+    "💰 Estimation, Finance & Tender": ("💰", "BOQ, cost estimates, Nepal rates, quotations and tenders"),
+    "🏢 Company & Administration": ("🏢", "Company workspace, dashboards, settings and AI assistant"),
+    "🚀 Phase 5C / 5D / Phase 6": ("🚀", "Portfolio control, engineering tools, risks, RFIs and site diary"),
+}
+
+DEPARTMENT_OVERVIEW = "📌 Department Overview"
+
+def open_portfolio_department(dept):
+    st.session_state["civilai_department_selector_v2"] = dept
+    st.session_state["civilai_department_module_selector_v2"] = DEPARTMENT_OVERVIEW
+
+def open_department_module(module, dept=None):
+    if dept:
+        st.session_state["civilai_department_selector_v2"] = dept
+    st.session_state["civilai_department_module_selector_v2"] = module
+
+st.sidebar.markdown("# 🏗️ CivilAI Nepal")
+st.sidebar.caption("Integrated Construction Engineering & Management Platform")
+nav_options = [PORTFOLIO_HOME] + list(DEPARTMENT_PAGES.keys())
+# Start every new Streamlit session on the main portfolio home.
+# Department navigation remains available after the user clicks a department card.
+if "civilai_department_selector_v2" not in st.session_state:
+    st.session_state["civilai_department_selector_v2"] = PORTFOLIO_HOME
+department = st.sidebar.selectbox("PORTFOLIO / DEPARTMENT", nav_options, key="civilai_department_selector_v2")
+if department == PORTFOLIO_HOME:
+    page = "Portfolio Home"
+else:
+    page_options = [DEPARTMENT_OVERVIEW] + list(dict.fromkeys(DEPARTMENT_PAGES[department]))
+    current_module = st.session_state.get("civilai_department_module_selector_v2", DEPARTMENT_OVERVIEW)
+    module_index = page_options.index(current_module) if current_module in page_options else 0
+    page = st.sidebar.radio("DEPARTMENT MODULES", page_options, index=module_index, key="civilai_department_module_selector_v2")
 with st.sidebar.expander("All platform modules"):
-    st.caption("Switch department above to access its dedicated modules.")
+    st.caption("Choose a department above to open its modules.")
     st.write(" • ".join(MODULES))
 st.sidebar.markdown("---")
-st.sidebar.caption("Phase 4D • Secure cloud workspace • Nepal context")
+st.sidebar.caption("Combined Phase 5C + 5D + 6 • Nepal construction workspace")
 
-st.markdown('<div class="hero"><h1>🏗️ CivilAI Nepal</h1><p>Building • Roads • Bridges • Water • Irrigation • Surveying • Construction Management</p></div>',unsafe_allow_html=True)
+st.markdown('<div class="hero"><h1>🏗️ CivilAI Nepal</h1><p>Professional Civil Engineering • Project Delivery • Construction Management</p></div>',unsafe_allow_html=True)
+
+# ----------------------------- PORTFOLIO HOME -----------------------------
+if page == "Portfolio Home":
+    section("Your Engineering Portfolio", "Choose a major department below. Each card opens its dedicated workspace and tools.")
+    projects_home = pd.DataFrame(st.session_state.get("projects", []))
+    boq_home = pd.DataFrame(st.session_state.get("boq", []))
+    expenses_home = pd.DataFrame(st.session_state.get("expenses", []))
+    def home_sum(df, col):
+        return float(pd.to_numeric(df[col], errors="coerce").fillna(0).sum()) if col in df.columns else 0.0
+    h1, h2, h3, h4 = st.columns(4)
+    h1.metric("Total Projects", len(projects_home))
+    h2.metric("BOQ Items", len(boq_home))
+    h3.metric("BOQ Value", money(home_sum(boq_home, "Amount (NPR)")))
+    h4.metric("Recorded Expenses", money(home_sum(expenses_home, "Amount")))
+    st.markdown("### Explore Departments")
+    dept_items = list(DEPARTMENT_PAGES.items())
+    for start in range(0, len(dept_items), 3):
+        cols = st.columns(3, gap="large")
+        for col, (dept, module_list) in zip(cols, dept_items[start:start+3]):
+            icon, description = DEPARTMENT_ICONS[dept]
+            with col:
+                with st.container(border=True):
+                    st.markdown(f"<div style='font-size:38px;line-height:1.2'>{icon}</div>", unsafe_allow_html=True)
+                    st.markdown(f"#### {escape(dept.split(' ', 1)[1])}")
+                    st.caption(description)
+                    st.caption(f"{len(module_list)} available modules")
+                    st.button("Open department  →", key=f"portfolio_open_{start}_{dept}", use_container_width=True,
+                              on_click=open_portfolio_department, args=(dept,))
+    st.markdown("### Quick Access")
+    quick_items = [
+        ("📁 Project Management", "Construction project register", "Construction & Site Management", "Project Management"),
+        ("🧾 BOQ Generator", "Quantities, rates and item totals", "Estimation, Finance & Tender", "BOQ Generator"),
+        ("💵 Project Cost Estimator", "Estimate project costs", "Estimation, Finance & Tender", "Project Cost Estimator"),
+        ("📐 Drawing Takeoff", "Measure drawings and transfer quantities", "Building & House Construction", "Drawing Takeoff"),
+        ("📊 Portfolio Control", "Project-wide performance and controls", "🚀 Phase 5C / 5D / Phase 6", "Phase 6 Portfolio Control"),
+        ("📄 PDF Reports", "Prepare project reports", "Estimation, Finance & Tender", "PDF Reports"),
+    ]
+    qcols = st.columns(3, gap="large")
+    for i, (label, desc, dept, module) in enumerate(quick_items):
+        with qcols[i % 3]:
+            with st.container(border=True):
+                st.markdown(f"#### {label}")
+                st.caption(desc)
+                def _open_quick(d=dept, m=module):
+                    st.session_state["civilai_department_selector_v2"] = d
+                    st.session_state["civilai_department_module_selector_v2"] = m
+                st.button("Open tool  →", key=f"portfolio_quick_{i}", use_container_width=True, on_click=_open_quick)
+    if not projects_home.empty:
+        st.markdown("### Recent Projects")
+        cols = [c for c in ["Project", "Type", "Status", "Budget (NPR)", "Target End"] if c in projects_home.columns]
+        st.dataframe(projects_home[cols] if cols else projects_home, use_container_width=True, hide_index=True)
+    st.caption("Portfolio cards are navigation shortcuts. Project records and calculations remain in their existing company workspace.")
+
+# -------------------------- DEPARTMENT OVERVIEW --------------------------
+elif page == DEPARTMENT_OVERVIEW:
+    dept_icon, dept_description = DEPARTMENT_ICONS[department]
+    dept_title = department.split(" ", 1)[1]
+    section(f"{dept_icon} {dept_title} — Department Dashboard", dept_description)
+
+    projects_dept = pd.DataFrame(st.session_state.get("projects", []))
+    boq_dept = pd.DataFrame(st.session_state.get("boq", []))
+    expenses_dept = pd.DataFrame(st.session_state.get("expenses", []))
+    schedule_dept = pd.DataFrame(st.session_state.get("schedule", []))
+    quality_dept = pd.DataFrame(st.session_state.get("quality_logs", []))
+    diary_dept = pd.DataFrame(st.session_state.get("daily_diary", []))
+
+    def _sum_col(frame, column):
+        return float(pd.to_numeric(frame[column], errors="coerce").fillna(0).sum()) if column in frame.columns else 0.0
+
+    a, b, c, d = st.columns(4)
+    a.metric("Projects", len(projects_dept))
+    b.metric("BOQ items", len(boq_dept))
+    c.metric("BOQ value", money(_sum_col(boq_dept, "Amount (NPR)")))
+    d.metric("Expenses", money(_sum_col(expenses_dept, "Amount")))
+
+    st.markdown("### Department workspace")
+    st.caption("Choose a module below to open its full working screen. Your existing company workspace and records are retained.")
+    modules_here = list(dict.fromkeys(DEPARTMENT_PAGES[department]))
+    for start in range(0, len(modules_here), 3):
+        cards = st.columns(3, gap="large")
+        for col, module in zip(cards, modules_here[start:start+3]):
+            with col:
+                with st.container(border=True):
+                    st.markdown("#### " + escape(module))
+                    descriptions = {
+                        "Building & House Construction": "Building project quantity and cost planning.",
+                        "RCC Calculator": "Preliminary reinforced concrete calculations.",
+                        "Material Calculators": "Construction material quantity calculations.",
+                        "Drawing Takeoff": "Record drawing measurements and prepare BOQ quantities.",
+                        "Road & Highway Estimation": "Road works and highway cost estimation.",
+                        "Surveying Tools": "Survey calculations and measurement utilities.",
+                        "Drainage & Sewerage": "Drainage and sewerage quantity planning.",
+                        "Bridge Estimation": "Bridge and structural work estimation.",
+                        "Water Supply Estimation": "Water supply system estimation.",
+                        "Irrigation Estimation": "Irrigation work planning and estimation.",
+                        "Project Management": "Manage project records and status.",
+                        "Project Schedule": "Plan activities and project dates.",
+                        "Contractor & Workforce": "Track labour and contractor records.",
+                        "Equipment Management": "Manage construction equipment.",
+                        "Quality & Safety": "Quality inspections and site safety logs.",
+                        "Material Procurement": "Track material purchasing and procurement.",
+                        "Expense Management": "Record and review project expenses.",
+                        "BOQ Generator": "Prepare bills of quantities and item rates.",
+                        "Project Cost Estimator": "Estimate project costs and totals.",
+                        "Nepal Rate Library": "Maintain local construction rates.",
+                        "Quotation Generator": "Prepare client quotations.",
+                        "Tender & Contract": "Track tenders and contract records.",
+                        "PDF Reports": "Generate downloadable project reports.",
+                        "Advanced Reports": "Review detailed project reporting.",
+                        "Dashboard": "Company workspace overview.",
+                        "Professional Dashboard": "Project performance and financial intelligence.",
+                        "Company Settings": "Manage company details and preferences.",
+                        "AI Assistant": "Optional AI-supported engineering explanations.",
+                        "Phase 6 Portfolio Control": "Portfolio-wide project and delivery controls.",
+                        "Engineering Calculators Pro": "Advanced preliminary engineering calculators.",
+                        "Risk & Issue Register": "Track project risks, issues and actions.",
+                        "RFI & Technical Queries": "Manage requests for information.",
+                        "Variation & Change Orders": "Record scope and contract changes.",
+                        "Document Register": "Track project document references and revisions.",
+                        "Daily Site Diary": "Record daily site progress and events.",
+                    }
+                    st.caption(descriptions.get(module, "Open this department tool and manage its records."))
+                    st.button("Open module  →", key=f"dept_module_{department}_{module}", use_container_width=True,
+                              on_click=open_department_module, args=(module, department))
+
+    st.markdown("### Recent project activity")
+    if not projects_dept.empty:
+        preferred = [x for x in ["Project", "Type", "Status", "Budget (NPR)", "Target End"] if x in projects_dept.columns]
+        st.dataframe(projects_dept[preferred] if preferred else projects_dept, use_container_width=True, hide_index=True)
+    else:
+        st.info("No projects have been added yet. Open Project Management to create your first project.")
+    with st.expander("Workspace activity snapshot"):
+        st.write(f"Schedule records: {len(schedule_dept)}")
+        st.write(f"Quality / safety records: {len(quality_dept)}")
+        st.write(f"Site diary records: {len(diary_dept)}")
+        st.write(f"BOQ records: {len(boq_dept)}")
+    st.button("← Back to main portfolio", key="dept_back_home", on_click=lambda: st.session_state.update({"civilai_department_selector_v2": PORTFOLIO_HOME}))
 
 # ----------------------------- 1 DASHBOARD -----------------------------
-if page=="Dashboard":
+elif page=="Professional Dashboard":
+    section("Professional Project Intelligence", "Phase 5A • Portfolio overview using existing workspace records. No database migration or new tables are required.")
+
+    projects = pd.DataFrame(st.session_state.get("projects", []))
+    boq = pd.DataFrame(st.session_state.get("boq", []))
+    expenses = pd.DataFrame(st.session_state.get("expenses", []))
+
+    def _num(series):
+        return pd.to_numeric(series, errors="coerce").fillna(0) if series is not None else pd.Series(dtype=float)
+
+    project_count = len(projects)
+    budget_total = float(_num(projects["Budget (NPR)"] if "Budget (NPR)" in projects else None).sum())
+    boq_total = float(_num(boq["Amount (NPR)"] if "Amount (NPR)" in boq else None).sum())
+    expense_total = float(_num(expenses["Amount"] if "Amount" in expenses else None).sum())
+    committed_total = boq_total + expense_total
+    remaining_budget = budget_total - committed_total
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Active workspace projects", f"{project_count:,}")
+    k2.metric("Portfolio budget", money(budget_total))
+    k3.metric("BOQ value", money(boq_total))
+    k4.metric("Recorded expenses", money(expense_total))
+
+    st.markdown("#### Portfolio financial snapshot")
+    f1, f2 = st.columns(2)
+    with f1:
+        st.metric("Budget less BOQ and recorded expenses", money(remaining_budget),
+                  help="Indicative only: BOQ and expenses may overlap and should be reconciled before financial decisions.")
+    with f2:
+        utilization = (committed_total / budget_total * 100) if budget_total > 0 else 0
+        st.metric("Indicative budget utilization", f"{utilization:.1f}%",
+                  help="(BOQ total + recorded expenses) / total project budget. Review for double counting.")
+
+    left, right = st.columns(2)
+    with left:
+        st.markdown("#### Projects by status")
+        if not projects.empty and "Status" in projects.columns:
+            status_counts = projects["Status"].fillna("Unspecified").astype(str).value_counts()
+            st.bar_chart(status_counts)
+        else:
+            st.info("Project status information will appear after projects are created.")
+    with right:
+        st.markdown("#### Project budget register")
+        if not projects.empty:
+            display_cols = [c for c in ["Project", "Type", "Status", "Budget (NPR)", "Target End"] if c in projects.columns]
+            if display_cols:
+                budget_view = projects[display_cols].copy()
+                if "Budget (NPR)" in budget_view:
+                    budget_view["Budget (NPR)"] = _num(budget_view["Budget (NPR)"])
+                st.dataframe(budget_view, use_container_width=True, hide_index=True)
+            else:
+                st.dataframe(projects, use_container_width=True, hide_index=True)
+        else:
+            st.info("No project records are available yet.")
+
+    st.markdown("#### Data quality checks")
+    checks = []
+    if not projects.empty and "Project" in projects.columns:
+        missing_names = int(projects["Project"].fillna("").astype(str).str.strip().eq("").sum())
+        checks.append(("Projects with missing names", missing_names))
+    if not projects.empty and "Budget (NPR)" in projects.columns:
+        invalid_budgets = int((_num(projects["Budget (NPR)"]) < 0).sum())
+        checks.append(("Projects with negative budgets", invalid_budgets))
+    if not boq.empty and "Quantity" in boq.columns:
+        invalid_qty = int((_num(boq["Quantity"]) < 0).sum())
+        checks.append(("BOQ lines with negative quantities", invalid_qty))
+    if checks:
+        qc = pd.DataFrame(checks, columns=["Check", "Records"])
+        st.dataframe(qc, use_container_width=True, hide_index=True)
+        if any(value > 0 for _, value in checks):
+            st.warning("Review the flagged records before issuing estimates or reports.")
+        else:
+            st.success("Basic data checks passed. This does not verify engineering correctness.")
+    else:
+        st.info("Add project and BOQ records to enable basic data checks.")
+
+    st.caption("Phase 5A is a management overview, not an accounting system or engineering approval. Verify source records, tax treatment, rate dates and project-specific assumptions before relying on totals.")
+
+elif page=="Dashboard":
     section("Project Dashboard","Overview of your current working session.")
     total_projects=len(st.session_state.projects); boq_total=sum(x.get("Amount (NPR)",0) for x in st.session_state.boq); exp_total=sum(x.get("Amount",0) for x in st.session_state.expenses)
     a,b,c,d=st.columns(4)
@@ -560,13 +849,98 @@ elif page=="Quotation Generator":
 
 # ----------------------------- 9 DRAWING TAKEOFF -----------------------------
 elif page=="Drawing Takeoff":
-    section("Drawing Takeoff","Enter dimensions measured from drawings. This tool does not automatically interpret CAD/PDF drawings.")
-    with st.form("takeoff"):
-        desc=st.text_input("Takeoff item",value="Wall area"); measure=st.selectbox("Measurement type",["Length","Area","Volume"]); x=st.number_input("Length / dimension 1",min_value=0.0,value=5.0); y=st.number_input("Width / dimension 2",min_value=0.0,value=3.0); z=st.number_input("Height / dimension 3",min_value=0.0,value=0.2); count=st.number_input("Number / repetitions",min_value=1,value=1,step=1)
-        if st.form_submit_button("Calculate Takeoff"):
-            val=x if measure=="Length" else x*y if measure=="Area" else x*y*z
-            st.session_state.drawings.append({"Description":desc,"Type":measure,"Dimensions":f"{x} × {y} × {z}","Count":count,"Quantity":val*count,"Unit":{"Length":"m","Area":"m²","Volume":"m³"}[measure]})
-    if st.session_state.drawings: st.dataframe(pd.DataFrame(st.session_state.drawings),use_container_width=True,hide_index=True); df_download(pd.DataFrame(st.session_state.drawings),"drawing_takeoff.csv")
+    section("Advanced Drawing & PDF Quantity Takeoff", "Phase 5B • Upload a drawing, calibrate its scale, record measurements and prepare quantities for BOQ review.")
+    st.info("Measurements are manually entered from the displayed drawing. This release does not automatically recognize walls, symbols, dimensions or CAD geometry. Verify scale, page rotation and drawing revision before using quantities.")
+    drawing_file = st.file_uploader("Upload architectural / structural / civil drawing", type=["pdf", "png", "jpg", "jpeg", "webp"], key="phase5b_drawing_upload", help="Maximum recommended size: 20 MB. Uploaded files are processed in this session and are not stored as permanent cloud documents.")
+    page_number = 1
+    if drawing_file is not None:
+        raw = drawing_file.getvalue()
+        st.caption(f"File: {drawing_file.name} • {len(raw)/1024/1024:.2f} MB")
+        if len(raw) > 20*1024*1024:
+            st.error("File exceeds 20 MB. Please compress it or upload a smaller page image.")
+        elif drawing_file.type == "application/pdf" or drawing_file.name.lower().endswith(".pdf"):
+            try:
+                import fitz
+                pdf_doc = fitz.open(stream=raw, filetype="pdf")
+                page_number = st.number_input("PDF page number", min_value=1, max_value=len(pdf_doc), value=1, step=1, key="phase5b_pdf_page")
+                pix = pdf_doc[int(page_number)-1].get_pixmap(matrix=fitz.Matrix(1.5,1.5), alpha=False)
+                from PIL import Image
+                preview = Image.frombytes("RGB", [pix.width,pix.height], pix.samples)
+                st.image(preview, caption=f"Preview: {drawing_file.name} — page {page_number}", use_container_width=True)
+            except ImportError:
+                st.warning("PDF preview needs PyMuPDF. Add `pymupdf` from the supplied requirements file and redeploy. You can still use the manual dimension calculator below.")
+            except Exception as exc:
+                st.error(f"Could not preview this PDF: {exc}")
+        else:
+            try:
+                from PIL import Image
+                preview = Image.open(io.BytesIO(raw)).convert("RGB")
+                st.image(preview, caption=drawing_file.name, use_container_width=True)
+            except Exception as exc:
+                st.error(f"Could not open this image: {exc}")
+
+    st.markdown("#### 1. Calibrate drawing scale")
+    st.caption("Measure a known line on the displayed drawing using a pixel ruler / image editor, then enter its pixel length and the real-world length. Use the same displayed page/zoom for subsequent measurements.")
+    c1,c2,c3 = st.columns(3)
+    with c1: known_px = st.number_input("Known line on screen (pixels)", min_value=0.0, value=100.0, step=1.0, key="p5b_known_px")
+    with c2: known_real = st.number_input("Actual known length (metres)", min_value=0.001, value=1.0, step=0.1, key="p5b_known_real")
+    with c3: st.metric("Scale", f"{known_px/known_real:.3f} px/m" if known_real>0 else "—")
+    scale_ok = known_px > 0 and known_real > 0
+
+    st.markdown("#### 2. Add measured quantities")
+    with st.form("phase5b_measurement_form", clear_on_submit=True):
+        m1,m2 = st.columns(2)
+        with m1:
+            item_desc = st.text_input("Description", value="Wall centreline")
+            project_name = st.text_input("Project name / reference", value="")
+            kind = st.selectbox("Measurement type", ["Length", "Area", "Volume", "Count"])
+            source_ref = st.text_input("Drawing reference / grid / floor", value="")
+        with m2:
+            px_length = st.number_input("Length (pixels)", min_value=0.0, value=0.0, step=1.0, disabled=(kind=="Count"))
+            px_width = st.number_input("Width (pixels)", min_value=0.0, value=0.0, step=1.0, disabled=(kind in ["Length","Count"]))
+            depth_m = st.number_input("Depth / thickness (metres)", min_value=0.0, value=0.0, step=0.05, disabled=(kind!="Volume"))
+            repetitions = st.number_input("Count / repetitions", min_value=1, value=1, step=1)
+        note = st.text_input("Notes / assumptions", value="")
+        submitted = st.form_submit_button("Calculate and add measurement", type="primary")
+    if submitted:
+        if not item_desc.strip():
+            st.error("Enter a measurement description.")
+        elif kind != "Count" and not scale_ok:
+            st.error("Enter a valid known pixel length and actual length for calibration.")
+        else:
+            metres_per_px = known_real/known_px if scale_ok else 0
+            length_m = px_length*metres_per_px
+            width_m = px_width*metres_per_px
+            if kind == "Length": quantity,unit = length_m*int(repetitions),"m"
+            elif kind == "Area": quantity,unit = length_m*width_m*int(repetitions),"m²"
+            elif kind == "Volume": quantity,unit = length_m*width_m*depth_m*int(repetitions),"m³"
+            else: quantity,unit = float(repetitions),"no."
+            record = {"Description":item_desc.strip(),"Project":project_name.strip(),"Drawing Reference":source_ref.strip(),"Type":kind,"Pixel Length":px_length,"Pixel Width":px_width,"Scale (px/m)":(known_px/known_real if scale_ok else None),"Depth (m)":depth_m,"Count":int(repetitions),"Quantity":round(quantity,4),"Unit":unit,"Notes":note,"File":drawing_file.name if drawing_file else "Manual entry","Page":int(page_number)}
+            st.session_state.drawing_measurements.append(record)
+            st.success(f"Added {quantity:,.4f} {unit}. Review the result before using it in a BOQ.")
+
+    if st.session_state.get("drawing_measurements"):
+        measurements = pd.DataFrame(st.session_state.drawing_measurements)
+        st.markdown("#### 3. Measurement register")
+        st.dataframe(measurements, use_container_width=True, hide_index=True)
+        selected = st.selectbox("Select a measurement to transfer to BOQ", list(range(len(measurements))), format_func=lambda i: f"{measurements.iloc[i]['Description']} — {measurements.iloc[i]['Quantity']} {measurements.iloc[i]['Unit']}", key="p5b_boq_pick")
+        rate_default = 0.0
+        if st.button("Add selected verified quantity to BOQ", key="p5b_add_boq"):
+            row = measurements.iloc[int(selected)].to_dict()
+            rate_default = rate_lookup(row["Description"])
+            st.session_state.boq.append({"ID":str(uuid.uuid4())[:8],"Project":row.get("Project",""),"Category":"Drawing Takeoff","Description":row["Description"],"Unit":row["Unit"],"Quantity":float(row["Quantity"]),"Rate (NPR)":float(rate_default),"Amount (NPR)":float(row["Quantity"])*float(rate_default),"Drawing Reference":row.get("Drawing Reference","")})
+            st.success("Quantity copied to BOQ. Review and enter the correct rate in BOQ before estimating.")
+            st.rerun()
+        csv_data = measurements.to_csv(index=False).encode("utf-8-sig")
+        st.download_button("Download measurement register (Excel-compatible CSV)", csv_data, "civilai_phase5b_drawing_takeoff.csv", "text/csv")
+        report = pdf_bytes("Phase 5B Drawing Quantity Takeoff", [f"Project: {selected_company_name}", f"Drawing: {drawing_file.name if drawing_file else 'Manual measurements'}", "All quantities are preliminary and require independent verification."], measurements)
+        if report:
+            st.download_button("Download drawing takeoff PDF", report, "civilai_phase5b_takeoff.pdf", "application/pdf")
+        if st.button("Clear Phase 5B measurement register", key="p5b_clear_measurements"):
+            st.session_state.drawing_measurements = []
+            st.rerun()
+    else:
+        st.info("No Phase 5B measurements yet. Upload a drawing, calibrate scale and add your first measurement.")
 
 # ----------------------------- 10 SCHEDULE -----------------------------
 elif page=="Project Schedule":
@@ -839,6 +1213,168 @@ elif page=="AI Assistant":
                 st.markdown(response.choices[0].message.content)
             except Exception as e: st.error(f"AI request failed: {e}. Check API key, billing and model access.")
 
+# ----------------------------- PHASE 5C / 5D / PHASE 6 MODULES -----------------------------
+elif page == "Engineering Calculators Pro":
+    section("Engineering Calculators Pro", "Phase 5C • Preliminary quantity calculations. Confirm design assumptions and applicable Nepal standards before construction.")
+    calc_tab1, calc_tab2, calc_tab3 = st.tabs(["Concrete & materials", "Reinforcement steel", "Earthwork"])
+    with calc_tab1:
+        st.markdown("#### Concrete volume and material estimate")
+        c1,c2,c3=st.columns(3)
+        length=c1.number_input("Length (m)",min_value=0.0,value=5.0,key="p6_conc_l")
+        width=c2.number_input("Width (m)",min_value=0.0,value=3.0,key="p6_conc_w")
+        depth=c3.number_input("Depth / thickness (m)",min_value=0.0,value=0.15,key="p6_conc_d")
+        waste=st.number_input("Wastage (%)",min_value=0.0,max_value=30.0,value=3.0,key="p6_conc_waste")
+        wet=length*width*depth
+        dry=wet*(1+waste/100)*1.54
+        st.metric("Wet concrete volume",f"{wet:,.3f} m³")
+        st.metric("Estimated dry volume incl. wastage",f"{dry:,.3f} m³")
+        st.caption("Material split depends on the selected mix design. Do not treat nominal ratios as a substitute for a specified mix design or laboratory-approved design mix.")
+        ratio=st.selectbox("Illustrative nominal mix ratio (cement : sand : aggregate)",["1:2:4","1:1.5:3","1:3:6"],key="p6_mix")
+        a,b,c=map(float,ratio.split(':')); total=a+b+c
+        cement_bags=dry*a/total*1440/50
+        sand=dry*b/total
+        aggregate=dry*c/total
+        st.write({"Cement (approx. 50 kg bags)":round(cement_bags,2),"Sand (m³, loose-volume approximation)":round(sand,3),"Aggregate (m³, loose-volume approximation)":round(aggregate,3)})
+    with calc_tab2:
+        st.markdown("#### Reinforcement bar theoretical weight")
+        dia=st.number_input("Bar diameter (mm)",min_value=4.0,max_value=50.0,value=12.0,key="p6_bar_d")
+        bar_length=st.number_input("Total bar length (m)",min_value=0.0,value=100.0,key="p6_bar_l")
+        bars=st.number_input("Number of bars / repetitions",min_value=1,value=1,key="p6_bar_n")
+        unit_weight=dia*dia/162.0
+        total_weight=unit_weight*bar_length*bars
+        st.metric("Theoretical unit weight",f"{unit_weight:.3f} kg/m")
+        st.metric("Total theoretical weight",f"{total_weight:,.2f} kg")
+        st.caption("Formula: d²/162 kg/m. Actual procurement quantities must account for bar schedule, bends, laps, hooks, wastage and approved drawings.")
+    with calc_tab3:
+        st.markdown("#### Average end-area earthwork estimate")
+        a1,a2,a3=st.columns(3)
+        area1=a1.number_input("End area 1 (m²)",min_value=0.0,value=2.0,key="p6_ea1")
+        area2=a2.number_input("End area 2 (m²)",min_value=0.0,value=3.0,key="p6_ea2")
+        distance=a3.number_input("Distance between sections (m)",min_value=0.0,value=20.0,key="p6_ed")
+        earth=(area1+area2)*0.5*distance
+        st.metric("Estimated earthwork volume",f"{earth:,.3f} m³")
+        st.caption("Average end-area method; use additional cross-sections and approved measurement rules where terrain changes materially.")
+    if st.button("Save calculation summary to workspace",key="p6_save_calc"):
+        st.session_state.engineering_calculations.append({"Date":str(date.today()),"Concrete wet volume (m3)":round(locals().get('wet',0),3),"Rebar weight (kg)":round(locals().get('total_weight',0),2),"Earthwork (m3)":round(locals().get('earth',0),3)})
+        st.success("Calculation summary saved to this company workspace.")
+
+elif page == "Risk & Issue Register":
+    section("Risk & Issue Register", "Phase 5D • Record, assign and monitor project risks and issues. This is an operational register, not an automated safety certification.")
+    with st.form("p6_risk_form"):
+        cols=st.columns(2)
+        risk_title=cols[0].text_input("Risk / issue title")
+        project=cols[1].text_input("Project")
+        description=st.text_area("Description / potential impact")
+        cols=st.columns(3)
+        likelihood=cols[0].selectbox("Likelihood",["Low","Medium","High"])
+        impact=cols[1].selectbox("Impact",["Low","Medium","High"])
+        status=cols[2].selectbox("Status",["Open","Mitigating","Monitoring","Closed"])
+        owner=st.text_input("Responsible person")
+        mitigation=st.text_area("Mitigation / corrective action")
+        submitted=st.form_submit_button("Add risk / issue")
+    if submitted:
+        if risk_title.strip():
+            st.session_state.risk_register.append({"Date":str(date.today()),"Title":risk_title.strip(),"Project":project,"Description":description,"Likelihood":likelihood,"Impact":impact,"Status":status,"Owner":owner,"Mitigation":mitigation})
+            st.success("Risk / issue added.")
+        else: st.warning("Enter a risk or issue title.")
+    if st.session_state.risk_register:
+        rdf=pd.DataFrame(st.session_state.risk_register); st.dataframe(rdf,use_container_width=True,hide_index=True); df_download(rdf,"civilai_risk_register.csv")
+        if st.button("Export risk register PDF",key="p6_risk_pdf"):
+            report=pdf_bytes("Risk and Issue Register",[f"Company: {selected_company_name}",f"Generated: {date.today()}"],rdf)
+            if report: st.download_button("Download risk register PDF",report,"civilai_risk_register.pdf","application/pdf")
+
+elif page == "RFI & Technical Queries":
+    section("RFI & Technical Queries", "Phase 5D • Track requests for information, design clarifications and technical responses.")
+    with st.form("p6_rfi_form"):
+        title=st.text_input("RFI subject")
+        project=st.text_input("Project")
+        drawing=st.text_input("Drawing / specification reference")
+        raised_by=st.text_input("Raised by")
+        due=st.date_input("Response required by",value=date.today()+timedelta(days=7))
+        question=st.text_area("Technical query")
+        response=st.text_area("Response / instruction (if received)")
+        state=st.selectbox("Status",["Draft","Submitted","Under review","Responded","Closed"])
+        ok=st.form_submit_button("Save RFI")
+    if ok:
+        if title.strip() and question.strip():
+            st.session_state.rfi_register.append({"RFI":f"RFI-{len(st.session_state.rfi_register)+1:04d}","Subject":title,"Project":project,"Reference":drawing,"Raised By":raised_by,"Due":str(due),"Query":question,"Response":response,"Status":state,"Created":str(date.today())})
+            st.success("RFI saved.")
+        else: st.warning("Subject and technical query are required.")
+    if st.session_state.rfi_register:
+        qdf=pd.DataFrame(st.session_state.rfi_register); st.dataframe(qdf,use_container_width=True,hide_index=True); df_download(qdf,"civilai_rfi_register.csv")
+
+elif page == "Variation & Change Orders":
+    section("Variation & Change Orders", "Phase 5D • Maintain a record of proposed changes and their cost/time effects. Approval must follow the contract and employer procedures.")
+    with st.form("p6_vo_form"):
+        subject=st.text_input("Change / variation description")
+        project=st.text_input("Project")
+        reference=st.text_input("Instruction / drawing reference")
+        amount=st.number_input("Estimated cost impact (NPR)",value=0.0)
+        days=st.number_input("Estimated time impact (days)",value=0,min_value=-3650,max_value=3650)
+        reason=st.text_area("Reason and scope")
+        state=st.selectbox("Approval status",["Proposed","Under review","Approved","Rejected","Implemented"])
+        ok=st.form_submit_button("Add change order")
+    if ok:
+        if subject.strip():
+            st.session_state.variation_orders.append({"VO":f"VO-{len(st.session_state.variation_orders)+1:04d}","Date":str(date.today()),"Project":project,"Description":subject,"Reference":reference,"Cost Impact (NPR)":amount,"Time Impact (days)":days,"Reason":reason,"Status":state})
+            st.success("Change order recorded.")
+        else: st.warning("Enter a change description.")
+    if st.session_state.variation_orders:
+        vdf=pd.DataFrame(st.session_state.variation_orders); st.dataframe(vdf,use_container_width=True,hide_index=True); st.metric("Total proposed cost impact",money(pd.to_numeric(vdf["Cost Impact (NPR)"],errors="coerce").fillna(0).sum())); df_download(vdf,"civilai_variations.csv")
+
+elif page == "Document Register":
+    section("Document Register", "Phase 5D • Track drawing, specification, method statement and correspondence revisions. Files themselves are not uploaded to permanent cloud storage in this release.")
+    with st.form("p6_doc_form"):
+        name=st.text_input("Document title")
+        dtype=st.selectbox("Document type",["Drawing","Specification","Method Statement","Inspection Request","Correspondence","Other"])
+        ref=st.text_input("Document number / reference")
+        revision=st.text_input("Revision",value="A")
+        project=st.text_input("Project")
+        status=st.selectbox("Status",["Draft","For Review","Approved","Superseded","Rejected"])
+        remarks=st.text_area("Remarks")
+        ok=st.form_submit_button("Add document record")
+    if ok:
+        if name.strip() and ref.strip():
+            st.session_state.document_register.append({"Title":name,"Type":dtype,"Reference":ref,"Revision":revision,"Project":project,"Status":status,"Remarks":remarks,"Registered":str(date.today())})
+            st.success("Document record added.")
+        else: st.warning("Document title and reference are required.")
+    if st.session_state.document_register:
+        ddf=pd.DataFrame(st.session_state.document_register); st.dataframe(ddf,use_container_width=True,hide_index=True); df_download(ddf,"civilai_document_register.csv")
+
+elif page == "Daily Site Diary":
+    section("Daily Site Diary", "Phase 6 • Record daily progress, labour, equipment, weather and site instructions.")
+    with st.form("p6_diary_form"):
+        project=st.text_input("Project")
+        work_date=st.date_input("Work date",value=date.today())
+        weather=st.selectbox("Weather",["Clear","Cloudy","Rain","Heavy rain","Other"])
+        workers=st.number_input("Workers on site",min_value=0,value=0)
+        equipment_note=st.text_input("Equipment deployed")
+        progress=st.text_area("Work completed / progress")
+        constraints=st.text_area("Delays, constraints or safety observations")
+        instructions=st.text_area("Site instructions / visitors")
+        ok=st.form_submit_button("Save daily site diary")
+    if ok:
+        if project.strip() and progress.strip():
+            st.session_state.daily_site_diary.append({"Date":str(work_date),"Project":project,"Weather":weather,"Workers":workers,"Equipment":equipment_note,"Progress":progress,"Constraints":constraints,"Instructions":instructions})
+            st.success("Daily diary saved.")
+        else: st.warning("Project and progress description are required.")
+    if st.session_state.daily_site_diary:
+        sdf=pd.DataFrame(st.session_state.daily_site_diary); st.dataframe(sdf,use_container_width=True,hide_index=True); df_download(sdf,"civilai_daily_site_diary.csv")
+
+elif page == "Phase 6 Portfolio Control":
+    section("Phase 6 Portfolio Control", "Combined portfolio dashboard • Uses the records in the selected company workspace.")
+    projects=pd.DataFrame(st.session_state.projects); boq=pd.DataFrame(st.session_state.boq); expenses=pd.DataFrame(st.session_state.expenses)
+    risks=pd.DataFrame(st.session_state.risk_register); rfis=pd.DataFrame(st.session_state.rfi_register); variations=pd.DataFrame(st.session_state.variation_orders); diaries=pd.DataFrame(st.session_state.daily_site_diary)
+    def nsum(df,col):
+        return float(pd.to_numeric(df[col],errors="coerce").fillna(0).sum()) if col in df else 0.0
+    pbudget=nsum(projects,"Budget (NPR)"); btotal=nsum(boq,"Amount (NPR)"); etotal=nsum(expenses,"Amount")
+    k=st.columns(4); k[0].metric("Projects",len(projects)); k[1].metric("Portfolio budget",money(pbudget)); k[2].metric("BOQ total",money(btotal)); k[3].metric("Expenses",money(etotal))
+    k=st.columns(4); k[0].metric("Open risks / issues",sum(1 for x in st.session_state.risk_register if x.get("Status")!="Closed")); k[1].metric("Open RFIs",sum(1 for x in st.session_state.rfi_register if x.get("Status") not in ["Closed","Responded"])); k[2].metric("Change orders",len(variations)); k[3].metric("Daily site records",len(diaries))
+    if not projects.empty: st.markdown("#### Project portfolio"); st.dataframe(projects,use_container_width=True,hide_index=True)
+    if not risks.empty: st.markdown("#### Risk summary"); st.dataframe(risks,use_container_width=True,hide_index=True)
+    if not diaries.empty: st.markdown("#### Recent site diary"); st.dataframe(diaries.tail(10),use_container_width=True,hide_index=True)
+    st.info("Financial indicators are summaries of recorded data only. They are not certified valuations, forecasts or contractual payment certificates.")
+
 # Save the complete workspace to Supabase on each app run. RLS enforces company membership.
 try:
     workspace_payload = {k: st.session_state.get(k) for k in workspace_keys}
@@ -855,10 +1391,10 @@ except Exception as cloud_exc:
 
 # ----------------------------- FOOTER / DATA -----------------------------
 st.markdown("---")
-st.caption("CivilAI Nepal • Department-based construction platform • Supabase cloud workspace enabled • Preliminary engineering and project-management support. Verify all rates, quantities, designs and statutory requirements with qualified professionals and the relevant Nepal authority.")
+st.caption("CivilAI Nepal Professional Edition — Combined Phase 5C + 5D + 6 • Department-based construction platform • Supabase cloud workspace enabled • Preliminary engineering and project-management support. Verify all rates, quantities, designs and statutory requirements with qualified professionals and the relevant Nepal authority.")
 with st.sidebar.expander("Workspace data"):
-    st.caption("Workspace data is synchronized with your selected Supabase company workspace. Keep downloading backups periodically.")
-    export={k:st.session_state[k] for k in ["projects","boq","expenses","quotes","company","rates","schedule","drawings","water_items","drain_items","building_items","irrigation_items","workforce","equipment","procurement","quality_logs","safety_logs","tender_records"]}
+    st.caption('Workspace data is synchronized with your selected Supabase company workspace. Keep downloading backups periodically.')
+    export={k:st.session_state[k] for k in ["projects","boq","expenses","quotes","company","rates","schedule","drawings","drawing_measurements","water_items","drain_items","building_items","irrigation_items","workforce","equipment","procurement","quality_logs","safety_logs","tender_records","risk_register","rfi_register","variation_orders","document_register","daily_site_diary","engineering_calculations"]}
     st.download_button("Download workspace backup (JSON)",json.dumps(export,indent=2,default=str),"civilai_workspace_backup.json","application/json")
     uploaded=st.file_uploader("Restore workspace backup",type=["json"])
     if uploaded is not None and st.button("Restore backup"):
