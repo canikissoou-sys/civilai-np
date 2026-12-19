@@ -268,7 +268,14 @@ if not st.session_state.get("civilai_user"):
 # Resolve the user's company memberships; first-time users create their own company.
 user_id = st.session_state.civilai_user["id"]
 try:
-    memberships = supabase.table("company_members").select("company_id, role, companies(name)").eq("user_id", user_id).execute().data or []
+    membership_response = (
+        supabase.table("company_members")
+        .select("company_id, role, companies(name)")
+        .eq("user_id", user_id)
+        .execute()
+    )
+    memberships = getattr(membership_response, "data", None) if membership_response is not None else None
+    memberships = memberships or []
 except Exception as exc:
     st.error(f"Could not load company memberships. Run supabase_setup.sql first. Details: {exc}")
     st.stop()
@@ -340,16 +347,28 @@ workspace_keys = ["projects", "boq", "expenses", "quotes", "company", "rates", "
 load_key = f"{st.session_state.civilai_company_id}"
 if st.session_state.get("cloud_workspace_loaded") != load_key:
     try:
-        saved = supabase.table("civilai_workspaces").select("workspace_data").eq("company_id", st.session_state.civilai_company_id).maybe_single().execute().data
+        # Avoid maybe_single(): some client/server combinations return None for an
+        # empty result, which makes chaining .data raise the reported NoneType error.
+        workspace_response = (
+            supabase.table("civilai_workspaces")
+            .select("workspace_data")
+            .eq("company_id", st.session_state.civilai_company_id)
+            .limit(1)
+            .execute()
+        )
+        workspace_rows = getattr(workspace_response, "data", None) if workspace_response is not None else None
+        saved = workspace_rows[0] if isinstance(workspace_rows, list) and workspace_rows else None
         if saved and isinstance(saved.get("workspace_data"), dict):
             for key in workspace_keys:
                 if key in saved["workspace_data"]:
                     st.session_state[key] = saved["workspace_data"][key]
         else:
+            # A new company has no saved workspace row yet; initialize it locally.
             st.session_state.company["name"] = st.session_state.civilai_company_name
         st.session_state.cloud_workspace_loaded = load_key
     except Exception as exc:
         st.error(f"Could not load cloud workspace: {exc}")
+        st.caption("Check that the civilai_workspaces table exists and that the signed-in user is a member of this company.")
         st.stop()
 
 # ----------------------------- HELPERS ---------------------------------
