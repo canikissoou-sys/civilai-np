@@ -6,36 +6,46 @@ from html import escape
 
 st.set_page_config(page_title="CivilAI Nepal Professional Edition — Phase 6", page_icon="🏗️", layout="wide", initial_sidebar_state="expanded")
 
-# Keep authentication across a browser refresh using encrypted browser cookies.
-# Set COOKIE_PASSWORD in Streamlit Secrets to a long, random private value.
+# Persist Supabase login across browser refreshes using encrypted browser cookies.
 try:
-    from streamlit_cookies_manager import EncryptedCookieManager
-except ImportError:
-    st.error("Missing dependency: streamlit-cookies-manager. Add it to requirements.txt and reboot the app.")
+    from streamlit_cookies_controller import CookieController
+    from cryptography.fernet import Fernet, InvalidToken
+    import hashlib, base64
+except ImportError as exc:
+    st.error(f"Missing login-persistence dependency: {exc}. Check requirements.txt and reboot the app.")
     st.stop()
 
 cookie_password = st.secrets.get("COOKIE_PASSWORD", "")
 if not cookie_password:
-    st.error("Login persistence is not configured yet. Add COOKIE_PASSWORD to Streamlit Secrets.")
-    st.code('COOKIE_PASSWORD = "PASTE_A_LONG_RANDOM_PRIVATE_VALUE_HERE"', language="toml")
+    st.error("Login persistence is not configured. Add COOKIE_PASSWORD in Streamlit Cloud → App settings → Secrets.")
+    st.code('COOKIE_PASSWORD = "YOUR_OWN_LONG_RANDOM_PRIVATE_VALUE"', language="toml")
     st.stop()
 
-civilai_cookies = EncryptedCookieManager(
-    prefix="civilai_nepal/",
-    password=cookie_password
-)
-if not civilai_cookies.ready():
-    st.stop()
+_cookie_key = base64.urlsafe_b64encode(hashlib.sha256(cookie_password.encode("utf-8")).digest())
+_cookie_cipher = Fernet(_cookie_key)
+civilai_cookie_controller = CookieController(key="civilai_auth_cookie_controller")
 
 def save_auth_cookies(access_token, refresh_token):
-    civilai_cookies["access_token"] = access_token or ""
-    civilai_cookies["refresh_token"] = refresh_token or ""
-    civilai_cookies.save()
+    payload = json.dumps({"access_token": access_token or "", "refresh_token": refresh_token or ""}).encode("utf-8")
+    encrypted_payload = _cookie_cipher.encrypt(payload).decode("utf-8")
+    civilai_cookie_controller.set("civilai_auth_session", encrypted_payload, max_age=60*60*24*30)
 
 def clear_auth_cookies():
-    civilai_cookies["access_token"] = ""
-    civilai_cookies["refresh_token"] = ""
-    civilai_cookies.save()
+    civilai_cookie_controller.remove("civilai_auth_session")
+
+def read_auth_cookies():
+    encrypted_payload = civilai_cookie_controller.get("civilai_auth_session")
+    if not encrypted_payload:
+        return None, None
+    try:
+        payload = _cookie_cipher.decrypt(encrypted_payload.encode("utf-8"))
+        session_data = json.loads(payload.decode("utf-8"))
+        return session_data.get("access_token"), session_data.get("refresh_token")
+    except (InvalidToken, ValueError, TypeError, json.JSONDecodeError):
+        clear_auth_cookies()
+        return None, None
+
+civilai_cookie_controller.getAll()
 APP_RELEASE = "CivilAI Nepal Professional Edition — Combined Phase 5C + 5D + 6"
 
 # ----------------------------- THEME ---------------------------------
@@ -243,10 +253,9 @@ if supabase is None:
     st.code('[supabase]\nSUPABASE_URL = "https://YOUR_PROJECT.supabase.co"\nSUPABASE_KEY = "YOUR_PUBLISHABLE_OR_ANON_KEY"', language="toml")
     st.stop()
 
-# Restore tokens from encrypted browser cookies after a full page refresh.
+# Restore tokens from the encrypted browser cookie after a full page refresh.
 if not st.session_state.get("civilai_access_token") or not st.session_state.get("civilai_refresh_token"):
-    cookie_access = civilai_cookies.get("access_token", "")
-    cookie_refresh = civilai_cookies.get("refresh_token", "")
+    cookie_access, cookie_refresh = read_auth_cookies()
     if cookie_access and cookie_refresh:
         st.session_state.civilai_access_token = cookie_access
         st.session_state.civilai_refresh_token = cookie_refresh
