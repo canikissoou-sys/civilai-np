@@ -499,10 +499,6 @@ def open_department_module(module, dept=None):
 st.sidebar.markdown("# 🏗️ CivilAI Nepal")
 st.sidebar.caption("Integrated Construction Engineering & Management Platform")
 nav_options = [PORTFOLIO_HOME] + list(DEPARTMENT_PAGES.keys())
-# Start every new Streamlit session on the main portfolio home.
-# Department navigation remains available after the user clicks a department card.
-if "civilai_department_selector_v2" not in st.session_state:
-    st.session_state["civilai_department_selector_v2"] = PORTFOLIO_HOME
 department = st.sidebar.selectbox("PORTFOLIO / DEPARTMENT", nav_options, key="civilai_department_selector_v2")
 if department == PORTFOLIO_HOME:
     page = "Portfolio Home"
