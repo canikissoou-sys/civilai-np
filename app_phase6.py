@@ -485,9 +485,16 @@ DEPARTMENT_ICONS = {
     "🚀 Phase 5C / 5D / Phase 6": ("🚀", "Portfolio control, engineering tools, risks, RFIs and site diary"),
 }
 
+DEPARTMENT_OVERVIEW = "📌 Department Overview"
+
 def open_portfolio_department(dept):
     st.session_state["civilai_department_selector_v2"] = dept
-    st.session_state["civilai_department_module_selector_v2"] = DEPARTMENT_PAGES[dept][0]
+    st.session_state["civilai_department_module_selector_v2"] = DEPARTMENT_OVERVIEW
+
+def open_department_module(module, dept=None):
+    if dept:
+        st.session_state["civilai_department_selector_v2"] = dept
+    st.session_state["civilai_department_module_selector_v2"] = module
 
 st.sidebar.markdown("# 🏗️ CivilAI Nepal")
 st.sidebar.caption("Integrated Construction Engineering & Management Platform")
@@ -496,8 +503,8 @@ department = st.sidebar.selectbox("PORTFOLIO / DEPARTMENT", nav_options, key="ci
 if department == PORTFOLIO_HOME:
     page = "Portfolio Home"
 else:
-    page_options = list(dict.fromkeys(DEPARTMENT_PAGES[department]))
-    current_module = st.session_state.get("civilai_department_module_selector_v2")
+    page_options = [DEPARTMENT_OVERVIEW] + list(dict.fromkeys(DEPARTMENT_PAGES[department]))
+    current_module = st.session_state.get("civilai_department_module_selector_v2", DEPARTMENT_OVERVIEW)
     module_index = page_options.index(current_module) if current_module in page_options else 0
     page = st.sidebar.radio("DEPARTMENT MODULES", page_options, index=module_index, key="civilai_department_module_selector_v2")
 with st.sidebar.expander("All platform modules"):
@@ -559,6 +566,91 @@ if page == "Portfolio Home":
         cols = [c for c in ["Project", "Type", "Status", "Budget (NPR)", "Target End"] if c in projects_home.columns]
         st.dataframe(projects_home[cols] if cols else projects_home, use_container_width=True, hide_index=True)
     st.caption("Portfolio cards are navigation shortcuts. Project records and calculations remain in their existing company workspace.")
+
+# -------------------------- DEPARTMENT OVERVIEW --------------------------
+elif page == DEPARTMENT_OVERVIEW:
+    dept_icon, dept_description = DEPARTMENT_ICONS[department]
+    dept_title = department.split(" ", 1)[1]
+    section(f"{dept_icon} {dept_title} — Department Dashboard", dept_description)
+
+    projects_dept = pd.DataFrame(st.session_state.get("projects", []))
+    boq_dept = pd.DataFrame(st.session_state.get("boq", []))
+    expenses_dept = pd.DataFrame(st.session_state.get("expenses", []))
+    schedule_dept = pd.DataFrame(st.session_state.get("schedule", []))
+    quality_dept = pd.DataFrame(st.session_state.get("quality_logs", []))
+    diary_dept = pd.DataFrame(st.session_state.get("daily_diary", []))
+
+    def _sum_col(frame, column):
+        return float(pd.to_numeric(frame[column], errors="coerce").fillna(0).sum()) if column in frame.columns else 0.0
+
+    a, b, c, d = st.columns(4)
+    a.metric("Projects", len(projects_dept))
+    b.metric("BOQ items", len(boq_dept))
+    c.metric("BOQ value", money(_sum_col(boq_dept, "Amount (NPR)")))
+    d.metric("Expenses", money(_sum_col(expenses_dept, "Amount")))
+
+    st.markdown("### Department workspace")
+    st.caption("Choose a module below to open its full working screen. Your existing company workspace and records are retained.")
+    modules_here = list(dict.fromkeys(DEPARTMENT_PAGES[department]))
+    for start in range(0, len(modules_here), 3):
+        cards = st.columns(3, gap="large")
+        for col, module in zip(cards, modules_here[start:start+3]):
+            with col:
+                with st.container(border=True):
+                    st.markdown("#### " + escape(module))
+                    descriptions = {
+                        "Building & House Construction": "Building project quantity and cost planning.",
+                        "RCC Calculator": "Preliminary reinforced concrete calculations.",
+                        "Material Calculators": "Construction material quantity calculations.",
+                        "Drawing Takeoff": "Record drawing measurements and prepare BOQ quantities.",
+                        "Road & Highway Estimation": "Road works and highway cost estimation.",
+                        "Surveying Tools": "Survey calculations and measurement utilities.",
+                        "Drainage & Sewerage": "Drainage and sewerage quantity planning.",
+                        "Bridge Estimation": "Bridge and structural work estimation.",
+                        "Water Supply Estimation": "Water supply system estimation.",
+                        "Irrigation Estimation": "Irrigation work planning and estimation.",
+                        "Project Management": "Manage project records and status.",
+                        "Project Schedule": "Plan activities and project dates.",
+                        "Contractor & Workforce": "Track labour and contractor records.",
+                        "Equipment Management": "Manage construction equipment.",
+                        "Quality & Safety": "Quality inspections and site safety logs.",
+                        "Material Procurement": "Track material purchasing and procurement.",
+                        "Expense Management": "Record and review project expenses.",
+                        "BOQ Generator": "Prepare bills of quantities and item rates.",
+                        "Project Cost Estimator": "Estimate project costs and totals.",
+                        "Nepal Rate Library": "Maintain local construction rates.",
+                        "Quotation Generator": "Prepare client quotations.",
+                        "Tender & Contract": "Track tenders and contract records.",
+                        "PDF Reports": "Generate downloadable project reports.",
+                        "Advanced Reports": "Review detailed project reporting.",
+                        "Dashboard": "Company workspace overview.",
+                        "Professional Dashboard": "Project performance and financial intelligence.",
+                        "Company Settings": "Manage company details and preferences.",
+                        "AI Assistant": "Optional AI-supported engineering explanations.",
+                        "Phase 6 Portfolio Control": "Portfolio-wide project and delivery controls.",
+                        "Engineering Calculators Pro": "Advanced preliminary engineering calculators.",
+                        "Risk & Issue Register": "Track project risks, issues and actions.",
+                        "RFI & Technical Queries": "Manage requests for information.",
+                        "Variation & Change Orders": "Record scope and contract changes.",
+                        "Document Register": "Track project document references and revisions.",
+                        "Daily Site Diary": "Record daily site progress and events.",
+                    }
+                    st.caption(descriptions.get(module, "Open this department tool and manage its records."))
+                    st.button("Open module  →", key=f"dept_module_{department}_{module}", use_container_width=True,
+                              on_click=open_department_module, args=(module, department))
+
+    st.markdown("### Recent project activity")
+    if not projects_dept.empty:
+        preferred = [x for x in ["Project", "Type", "Status", "Budget (NPR)", "Target End"] if x in projects_dept.columns]
+        st.dataframe(projects_dept[preferred] if preferred else projects_dept, use_container_width=True, hide_index=True)
+    else:
+        st.info("No projects have been added yet. Open Project Management to create your first project.")
+    with st.expander("Workspace activity snapshot"):
+        st.write(f"Schedule records: {len(schedule_dept)}")
+        st.write(f"Quality / safety records: {len(quality_dept)}")
+        st.write(f"Site diary records: {len(diary_dept)}")
+        st.write(f"BOQ records: {len(boq_dept)}")
+    st.button("← Back to main portfolio", key="dept_back_home", on_click=lambda: st.session_state.update({"civilai_department_selector_v2": PORTFOLIO_HOME}))
 
 # ----------------------------- 1 DASHBOARD -----------------------------
 elif page=="Professional Dashboard":
