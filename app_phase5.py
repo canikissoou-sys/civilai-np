@@ -936,4 +936,14 @@ except Exception as cloud_exc:
 st.markdown("---")
 st.caption("CivilAI Nepal • Department-based construction platform • Supabase cloud workspace enabled • Preliminary engineering and project-management support. Verify all rates, quantities, designs and statutory requirements with qualified professionals and the relevant Nepal authority.")
 with st.sidebar.expander("Workspace data"):
-    st.caption('
+    st.caption('Workspace data is synchronized with your selected Supabase company workspace. Keep downloading backups periodically.')
+    export={k:st.session_state[k] for k in ["projects","boq","expenses","quotes","company","rates","schedule","drawings","water_items","drain_items","building_items","irrigation_items","workforce","equipment","procurement","quality_logs","safety_logs","tender_records"]}
+    st.download_button("Download workspace backup (JSON)",json.dumps(export,indent=2,default=str),"civilai_workspace_backup.json","application/json")
+    uploaded=st.file_uploader("Restore workspace backup",type=["json"])
+    if uploaded is not None and st.button("Restore backup"):
+        try:
+            data=json.load(uploaded)
+            for k in export:
+                if k in data: st.session_state[k]=data[k]
+            st.success("Workspace restored for this session."); st.rerun()
+        except Exception as e: st.error(f"Invalid backup file: {e}")
