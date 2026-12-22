@@ -1,6 +1,7 @@
+
 import streamlit as st
 import pandas as pd
-import json, io, uuid, math, time
+import json, io, uuid, math
 from datetime import date, datetime, timedelta
 from html import escape
 
@@ -33,5 +34,5 @@ def save_auth_cookies(access_token, refresh_token):
 def clear_auth_cookies():
     civilai_cookie_controller.remove("civilai_auth_session")
 
-def read_auth_cookies(cookie_snapshot=None):
-    """Read the encrypted session from the browser-cookie snapshot."""
+def read_auth_cookies():
+    encrypted_payload = civilai_cookie_controller.get("civilai_auth_session")
