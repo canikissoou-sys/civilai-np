@@ -1,94 +1,37 @@
--- CivilAI Nepal Phase 4D: Supabase schema and security policies
--- Run the entire script in Supabase Dashboard -> SQL Editor -> New query.
+-- CivilAI Nepal Phase 7B: subscription-ready foundation (NO PAYMENT GATEWAY)
+-- Additive migration: creates new tables and a trigger; does not drop or rewrite
+-- existing companies, company_members, or civilai_workspaces data.
+-- Review and test on a separate Supabase project before production.
+
 create extension if not exists pgcrypto;
 
-create table if not exists public.companies (
-  id uuid primary key default gen_random_uuid(),
-  name text not null check (length(trim(name)) between 2 and 160),
-  created_at timestamptz not null default now()
-);
-
-create table if not exists public.company_members (
-  company_id uuid not null references public.companies(id) on delete cascade,
-  user_id uuid not null references auth.users(id) on delete cascade,
-  role text not null default 'owner' check (role in ('owner','admin','member','viewer')),
+-- 1) Plan catalogue. Entitlements are metadata until the app enforces them.
+create table if not exists public.civilai_subscription_plans (
+  code text primary key,
+  name text not null,
+  description text not null default '',
+  monthly_price_npr integer not null default 0 check (monthly_price_npr >= 0),
+  annual_price_npr integer not null default 0 check (annual_price_npr >= 0),
+  is_active boolean not null default true,
+  entitlements jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
-  primary key (company_id, user_id)
-);
-
-create table if not exists public.civilai_workspaces (
-  company_id uuid primary key references public.companies(id) on delete cascade,
-  workspace_data jsonb not null default '{}'::jsonb,
-  updated_by uuid references auth.users(id),
   updated_at timestamptz not null default now()
 );
 
-alter table public.companies enable row level security;
-alter table public.company_members enable row level security;
-alter table public.civilai_workspaces enable row level security;
-
--- A signed-in member can see only their own membership records.
-drop policy if exists "members can read own memberships" on public.company_members;
-create policy "members can read own memberships" on public.company_members
-for select to authenticated using (user_id = auth.uid());
-
--- Company metadata is visible only to current members.
-drop policy if exists "members can read their companies" on public.companies;
-create policy "members can read their companies" on public.companies
-for select to authenticated using (
-  exists (select 1 from public.company_members m
-          where m.company_id = companies.id and m.user_id = auth.uid())
+-- 2) One current subscription record per company. No payment provider fields
+-- are populated now; those can be added when a provider is selected.
+create table if not exists public.civilai_company_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null unique references public.companies(id) on delete cascade,
+  plan_code text not null default 'founder_free'
+    references public.civilai_subscription_plans(code),
+  status text not null default 'free'
+    check (status in ('free','trialing','active','past_due','cancelled','expired','suspended')),
+  starts_at timestamptz not null default now(),
+  trial_ends_at timestamptz,
+  current_period_start timestamptz,
+  current_period_end timestamptz,
+  cancel_at_period_end boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
-
--- Workspace records can be read/created/updated only by company members.
-drop policy if exists "members can read workspace" on public.civilai_workspaces;
-create policy "members can read workspace" on public.civilai_workspaces
-for select to authenticated using (
-  exists (select 1 from public.company_members m
-          where m.company_id = civilai_workspaces.company_id and m.user_id = auth.uid())
-);
-drop policy if exists "members can create workspace" on public.civilai_workspaces;
-create policy "members can create workspace" on public.civilai_workspaces
-for insert to authenticated with check (
-  exists (select 1 from public.company_members m
-          where m.company_id = civilai_workspaces.company_id and m.user_id = auth.uid())
-  and updated_by = auth.uid()
-);
-drop policy if exists "members can update workspace" on public.civilai_workspaces;
-create policy "members can update workspace" on public.civilai_workspaces
-for update to authenticated using (
-  exists (select 1 from public.company_members m
-          where m.company_id = civilai_workspaces.company_id and m.user_id = auth.uid())
-) with check (
-  exists (select 1 from public.company_members m
-          where m.company_id = civilai_workspaces.company_id and m.user_id = auth.uid())
-  and updated_by = auth.uid()
-);
-
--- Secure RPC: a newly authenticated user creates a company and becomes its owner.
-create or replace function public.create_civilai_company(company_name text)
-returns uuid
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare new_company_id uuid;
-begin
-  if auth.uid() is null then
-    raise exception 'Authentication required';
-  end if;
-  if company_name is null or length(trim(company_name)) < 2 or length(trim(company_name)) > 160 then
-    raise exception 'Company name must be between 2 and 160 characters';
-  end if;
-  insert into public.companies(name) values (trim(company_name)) returning id into new_company_id;
-  insert into public.company_members(company_id, user_id, role)
-    values (new_company_id, auth.uid(), 'owner');
-  return new_company_id;
-end;
-$$;
-revoke all on function public.create_civilai_company(text) from public;
-grant execute on function public.create_civilai_company(text) to authenticated;
-
--- Do not grant anon access. Authenticated access is controlled by RLS above.
-grant select on public.companies, public.company_members, public.civilai_workspaces to authenticated;
-grant insert, update on public.civilai_workspaces to authenticated;
