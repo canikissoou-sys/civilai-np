@@ -30,7 +30,7 @@ else:
     text_color, muted_color, border_color = "#18324a", "#60758a", "#dce7f0"
     input_bg, metric_value, table_bg = "#ffffff", "#123653", "#ffffff"
 
-st.markdown(f"""<style>
+st.markdown(f'''<style>
 :root {{
   --civilai-page-bg:#f4f8fc; --civilai-panel-bg:#ffffff;
   --civilai-panel-alt:#edf3f8; --civilai-text:#18324a;
