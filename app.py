@@ -1,10 +1,11 @@
+
 import streamlit as st
 import pandas as pd
 import json, io, uuid, math
 from datetime import date, datetime, timedelta
 from html import escape
 
-st.set_page_config(page_title="CivilAI Nepal Professional Edition — Phase 7", page_icon="🏗️", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="CivilAI Nepal Professional Edition — Phase 6", page_icon="🏗️", layout="wide", initial_sidebar_state="expanded")
 
 # Persist Supabase login across browser refreshes using encrypted browser cookies.
 try:
